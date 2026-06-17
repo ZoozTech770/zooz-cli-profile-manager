@@ -1,0 +1,19 @@
+{
+  "name": "azure_cli_profiles_ui",
+  "version": "1.1.0",
+  "description": "Zooz CLI Profile Manager - Tauri desktop app",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.10.1"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.10.1"
+  }
+}

@@ -1,0 +1,1 @@
+ $env:PATH += ";C:\Users\YossiMoshkovitz\.cargo\bin"; npm run tauri build
