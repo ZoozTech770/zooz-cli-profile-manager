@@ -215,6 +215,14 @@
               <!-- Populated by JS -->
             </div>
 
+            <div id="mcp-update-row" class="mcp-update-row">
+              <div>
+                <strong>Server updates</strong>
+                <div class="text-dim text-sm" id="mcp-update-status">Checking for a newer server&#8230;</div>
+              </div>
+              <button id="mcp-update-btn" class="btn-primary" style="display:none;" onclick="mcpUpdateServer()">Update server</button>
+            </div>
+
             <div class="mcp-actions">
               <button class="btn-primary" onclick="mcpAddToClaude()">Add to Claude Desktop</button>
               <button class="btn-secondary" onclick="mcpRemoveFromClaude()">Remove from Claude Desktop</button>

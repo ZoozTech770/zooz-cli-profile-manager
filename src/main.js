@@ -580,6 +580,37 @@ async function mcpRefresh() {
   } catch (e) {
     $('mcp-config-snippet').textContent = '// Could not build snippet: ' + e;
   }
+
+  // Check the signed feed for a newer server (non-blocking).
+  mcpCheckServerUpdate();
+}
+
+async function mcpCheckServerUpdate() {
+  const statusEl = $('mcp-update-status');
+  const btn = $('mcp-update-btn');
+  if (btn) btn.style.display = 'none';
+  if (statusEl) statusEl.textContent = 'Checking for a newer server…';
+  try {
+    const info = await invoke('mcp_check_server_update');
+    if (statusEl) statusEl.textContent = info.message;
+    if (btn) btn.style.display = info.update_available ? '' : 'none';
+  } catch (e) {
+    if (statusEl) statusEl.textContent = 'Could not check the update feed: ' + e;
+  }
+}
+
+async function mcpUpdateServer() {
+  showOverlay('Downloading and verifying the server update…');
+  try {
+    const result = await invoke('mcp_update_server');
+    setStatus('Server updated (' + result + '). Fully restart Claude to use it.');
+    await mcpRefresh();
+  } catch (e) {
+    // Signature/hash failures land here — the download was rejected, nothing installed.
+    setStatus('Update rejected: ' + e);
+  } finally {
+    hideOverlay();
+  }
 }
 
 function mcpBadge(ok) {
@@ -618,6 +649,13 @@ function renderMcpStatus(status) {
         <div class="text-dim text-sm">${escapeHtml(status.server_path || 'Not yet copied')}</div>
       </div>
       <div>${mcpBadge(status.server_present)}</div>
+    </div>
+    <div class="cli-status-item">
+      <div>
+        <strong>Installed server version</strong>
+        <div class="text-dim text-sm">The server.mjs Claude will run</div>
+      </div>
+      <div>v${escapeHtml(status.server_version || '?')}</div>
     </div>
     <div class="cli-status-item">
       <div>

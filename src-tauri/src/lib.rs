@@ -6,8 +6,8 @@ use commands::{
     pac_check_cli, pac_list_accounts, pac_login, pac_logout, pac_set_default_account,
 };
 use mcp::{
-    mcp_check_node, mcp_get_config_snippet, mcp_register, mcp_status, mcp_sync_server,
-    mcp_unregister,
+    mcp_check_node, mcp_check_server_update, mcp_get_config_snippet, mcp_register, mcp_status,
+    mcp_sync_server, mcp_unregister, mcp_update_server,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -34,6 +34,8 @@ pub fn run() {
             mcp_unregister,
             mcp_status,
             mcp_get_config_snippet,
+            mcp_check_server_update,
+            mcp_update_server,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

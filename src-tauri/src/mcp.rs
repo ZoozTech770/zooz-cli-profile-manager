@@ -11,9 +11,10 @@
 //! Claude (or any other tool). The client only loads servers listed in its own
 //! config file, which is why `mcp_register` / the copy-paste snippet exist.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::{AppHandle, Manager};
@@ -32,6 +33,24 @@ const MCP_SERVER_KEY: &str = "power-platform";
 /// every platform (including `node.exe` on Windows).
 const NODE_CONFIG_COMMAND: &str = "node";
 
+/// Marker file (next to the synced server) holding the MCP server version
+/// currently applied — whether it came from the bundle or a signed download.
+const SERVER_VERSION_MARKER: &str = "mcp-server.version";
+
+/// Version of the `server.mjs` bundled into THIS app build. Bump when vendoring
+/// a newer server so first-run / app-update installs reflect the right version.
+const BUNDLED_SERVER_VERSION: &str = "1.0.0";
+
+/// Public signed-update feed (Azure Blob). Holds `server-manifest.json`,
+/// `server.mjs`, and `server.mjs.sig`.
+const MCP_SERVER_FEED_BASE: &str =
+    "https://stzooztechautoresourcema.blob.core.windows.net/releases/mcp-server";
+
+/// minisign public key (base64 — same as the Tauri updater pubkey) used to
+/// verify a downloaded `server.mjs` BEFORE it is ever executed. Code that fails
+/// this check is discarded.
+const UPDATER_PUBKEY_B64: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM3QTU0RDE3RkE0RDNEN0QKUldSOVBVMzZGMDJsTjA4aURmV0hIZHEvRlJoRmRBKzRyRHZMN1ZOMDRBZHNrV1pmV2syWlZ6RUQK";
+
 #[derive(Debug, Serialize)]
 pub struct NodeInfo {
     pub installed: bool,
@@ -45,6 +64,7 @@ pub struct McpStatus {
     pub node: NodeInfo,
     pub server_path: String,
     pub server_present: bool,
+    pub server_version: String,
     pub registered_in_claude: bool,
     pub claude_config_path: String,
 }
@@ -54,6 +74,23 @@ pub struct McpSnippet {
     pub server_key: String,
     pub config_path: String,
     pub snippet: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ServerManifest {
+    version: String,
+    sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServerUpdateInfo {
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    /// false when the feed couldn't be reached/parsed — the UI shows "couldn't
+    /// check" rather than treating it as an error.
+    pub checked: bool,
+    pub message: String,
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -180,12 +217,48 @@ fn claude_config_path() -> Result<PathBuf, String> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Sync the bundled server into the stable location
+// Server version tracking + sync of the bundled server
 // ─────────────────────────────────────────────────────────────────────────
 
-/// Copy the bundled server to the per-user location, but only when the app
-/// version changed (tracked by a `server.version` marker). Skipping when
-/// unchanged avoids overwriting a copy that Claude may have open on Windows.
+fn server_version_marker(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join(SERVER_VERSION_MARKER))
+}
+
+/// The MCP server version currently applied (bundled or downloaded), if known.
+fn applied_server_version(app: &AppHandle) -> Option<String> {
+    let marker = server_version_marker(app).ok()?;
+    let v = fs::read_to_string(marker).ok()?.trim().to_string();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
+}
+
+fn set_applied_server_version(app: &AppHandle, version: &str) {
+    if let Ok(marker) = server_version_marker(app) {
+        let _ = fs::write(marker, version);
+    }
+}
+
+/// True if semver `a` is strictly newer than `b`. Non-semver inputs → false
+/// (conservative: never treat an unparseable version as an upgrade).
+fn version_gt(a: &str, b: &str) -> bool {
+    use semver::Version;
+    match (
+        Version::parse(a.trim().trim_start_matches('v')),
+        Version::parse(b.trim().trim_start_matches('v')),
+    ) {
+        (Ok(va), Ok(vb)) => va > vb,
+        _ => false,
+    }
+}
+
+/// Ensure the per-user `server.mjs` exists. Installs the bundled copy on first
+/// run, and on app updates only when the bundled version is NEWER than what is
+/// already applied — so an app update never downgrades a server that was
+/// self-updated from the signed feed.
 #[tauri::command]
 pub fn mcp_sync_server(app: AppHandle) -> Result<String, String> {
     let src = bundled_server_path(&app)?;
@@ -197,18 +270,14 @@ pub fn mcp_sync_server(app: AppHandle) -> Result<String, String> {
     }
 
     let dest = server_dest_path(&app)?;
-    let marker = dest
-        .parent()
-        .map(|p| p.join("server.version"))
-        .ok_or_else(|| "Could not resolve app data directory".to_string())?;
-    let current = app.package_info().version.to_string();
+    let applied = applied_server_version(&app);
+    let need_copy = !dest.exists()
+        || match &applied {
+            Some(v) => version_gt(BUNDLED_SERVER_VERSION, v),
+            None => true,
+        };
 
-    let up_to_date = dest.exists()
-        && fs::read_to_string(&marker)
-            .map(|s| s.trim() == current)
-            .unwrap_or(false);
-
-    if !up_to_date {
+    if need_copy {
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -218,7 +287,7 @@ pub fn mcp_sync_server(app: AppHandle) -> Result<String, String> {
                 e
             )
         })?;
-        let _ = fs::write(&marker, &current);
+        set_applied_server_version(&app, BUNDLED_SERVER_VERSION);
     }
 
     Ok(dest.to_string_lossy().to_string())
@@ -331,6 +400,8 @@ pub fn mcp_status(app: AppHandle) -> McpStatus {
         node: node_info(),
         server_path,
         server_present,
+        server_version: applied_server_version(&app)
+            .unwrap_or_else(|| BUNDLED_SERVER_VERSION.to_string()),
         registered_in_claude: registered,
         claude_config_path: cfg_path.to_string_lossy().to_string(),
     }
@@ -355,6 +426,147 @@ pub fn mcp_get_config_snippet(app: AppHandle) -> Result<McpSnippet, String> {
         config_path: claude_config_path()?.to_string_lossy().to_string(),
         snippet,
     })
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Signed server self-update (decoupled from app updates)
+//
+// `server.mjs` is EXECUTED by Node, so a downloaded copy runs as code. Every
+// download is verified against the embedded minisign public key AND a sha256
+// from the manifest BEFORE it is written into place. Any failure discards the
+// download — a tampered or unsigned server is never installed.
+// ─────────────────────────────────────────────────────────────────────────
+
+fn http_get_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let resp = ureq::get(url)
+        .set("Cache-Control", "no-cache")
+        .call()
+        .map_err(|e| format!("request failed: {e}"))?;
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("read failed: {e}"))?;
+    Ok(buf)
+}
+
+fn http_get_string(url: &str) -> Result<String, String> {
+    String::from_utf8(http_get_bytes(url)?).map_err(|e| format!("invalid utf-8: {e}"))
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// Verify `data` against a Tauri/minisign `.sig` file's contents using the
+/// embedded public key. Both the pubkey and the signature file are base64 (the
+/// Tauri convention) wrapping the minisign text.
+fn verify_minisign(data: &[u8], sig_file_contents: &str) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use minisign_verify::{PublicKey, Signature};
+
+    let pk_text = String::from_utf8(
+        STANDARD
+            .decode(UPDATER_PUBKEY_B64.trim())
+            .map_err(|e| format!("pubkey base64: {e}"))?,
+    )
+    .map_err(|e| format!("pubkey utf-8: {e}"))?;
+    let public_key =
+        PublicKey::decode(pk_text.trim()).map_err(|e| format!("pubkey decode: {e}"))?;
+
+    let sig_text = String::from_utf8(
+        STANDARD
+            .decode(sig_file_contents.trim())
+            .map_err(|e| format!("signature base64: {e}"))?,
+    )
+    .map_err(|e| format!("signature utf-8: {e}"))?;
+    let signature =
+        Signature::decode(&sig_text).map_err(|e| format!("signature decode: {e}"))?;
+
+    public_key
+        .verify(data, &signature, true)
+        .map_err(|e| format!("signature verification failed: {e}"))
+}
+
+fn fetch_manifest() -> Result<ServerManifest, String> {
+    let body = http_get_string(&format!("{}/server-manifest.json", MCP_SERVER_FEED_BASE))?;
+    serde_json::from_str(&body).map_err(|e| format!("bad manifest: {e}"))
+}
+
+/// Check the signed feed for a newer server. Never errors — network/feed
+/// problems just return `checked: false` so the UI can show "couldn't check".
+#[tauri::command]
+pub fn mcp_check_server_update(app: AppHandle) -> ServerUpdateInfo {
+    let current =
+        applied_server_version(&app).unwrap_or_else(|| BUNDLED_SERVER_VERSION.to_string());
+    match fetch_manifest() {
+        Ok(m) => {
+            let available = version_gt(&m.version, &current);
+            ServerUpdateInfo {
+                message: if available {
+                    format!("Server update available: {} → {}", current, m.version)
+                } else {
+                    format!("Server is up to date ({})", current)
+                },
+                current_version: current,
+                latest_version: Some(m.version),
+                update_available: available,
+                checked: true,
+            }
+        }
+        Err(e) => ServerUpdateInfo {
+            current_version: current,
+            latest_version: None,
+            update_available: false,
+            checked: false,
+            message: format!("Couldn't check the update feed: {e}"),
+        },
+    }
+}
+
+/// Download, verify (sha256 + minisign signature), and install the latest
+/// server from the signed feed. Returns the new version on success.
+#[tauri::command]
+pub fn mcp_update_server(app: AppHandle) -> Result<String, String> {
+    let manifest = fetch_manifest()?;
+    let current =
+        applied_server_version(&app).unwrap_or_else(|| BUNDLED_SERVER_VERSION.to_string());
+    if !version_gt(&manifest.version, &current) {
+        return Ok(format!("Already up to date ({current})"));
+    }
+
+    let server_bytes = http_get_bytes(&format!("{}/server.mjs", MCP_SERVER_FEED_BASE))?;
+    let sig = http_get_string(&format!("{}/server.mjs.sig", MCP_SERVER_FEED_BASE))?;
+
+    // Integrity gate: cheap hash check first, then the cryptographic signature.
+    let digest = sha256_hex(&server_bytes);
+    if !digest.eq_ignore_ascii_case(manifest.sha256.trim()) {
+        return Err(format!(
+            "sha256 mismatch — refusing to install (expected {}, got {})",
+            manifest.sha256, digest
+        ));
+    }
+    verify_minisign(&server_bytes, &sig)?;
+
+    // Only after verification: write to a temp file, then atomically rename, so
+    // a crash can never leave a half-written executable in place.
+    let dest = server_dest_path(&app)?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = dest.with_extension("mjs.download");
+    fs::write(&tmp, &server_bytes).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &dest).map_err(|e| {
+        format!(
+            "Verified, but could not replace the server ({}). If it is running in Claude, fully quit Claude and try again.",
+            e
+        )
+    })?;
+    set_applied_server_version(&app, &manifest.version);
+
+    Ok(manifest.version)
 }
 
 #[cfg(test)]
@@ -419,5 +631,44 @@ mod tests {
         assert_eq!(parse_node_major("18.0.0"), Some(18));
         assert_eq!(parse_node_major(" v16.20.2 "), Some(16));
         assert_eq!(parse_node_major("not-a-version"), None);
+    }
+
+    #[test]
+    fn version_gt_semver() {
+        assert!(version_gt("1.0.1", "1.0.0"));
+        assert!(version_gt("v1.2.0", "1.1.9"));
+        assert!(!version_gt("1.0.0", "1.0.0"));
+        assert!(!version_gt("1.0.0", "1.0.1"));
+        assert!(!version_gt("garbage", "1.0.0")); // unparseable is never an upgrade
+    }
+
+    // Real signature produced by `tauri signer sign` over the exact bytes
+    // b"mcp-update-test" with this project's updater key. Proves the verify
+    // path works end-to-end against the embedded public key.
+    const TEST_SIG: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSOVBVMzZGMDJsTi9CalVROFJLL2Q4M3hacXA0NE5iL05yOEI1Y2o1MDNyNFhEMGZPSFptWFR2U1RZVnA1N2lRS3pUeVVia09lQ3BBWlc0dWpZaDl2dmZWS3lCQUlEcEFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzgyNzIyODY0CWZpbGU6c2lndGVzdC5iaW4KWkVqZWtCZDI4WGZUVmNoY0lST1UzVmdzdkxlcWQ3cTFvVXJqNStLa0txay9NZFd4T21NcDV0ZDZtQy9nMjl5Y0YzZEZQOHJueUhMQ2RnYVZEeHRFQXc9PQo=";
+
+    #[test]
+    fn verify_minisign_accepts_valid_signature() {
+        assert!(verify_minisign(b"mcp-update-test", TEST_SIG).is_ok());
+    }
+
+    #[test]
+    fn verify_minisign_rejects_tampered_payload() {
+        // one byte changed -> signature must fail
+        assert!(verify_minisign(b"mcp-update-tesT", TEST_SIG).is_err());
+    }
+
+    #[test]
+    fn verify_minisign_rejects_garbage_signature() {
+        assert!(verify_minisign(b"mcp-update-test", "not-valid-base64!!").is_err());
+    }
+
+    #[test]
+    fn sha256_hex_known_vector() {
+        // sha256("abc")
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }
