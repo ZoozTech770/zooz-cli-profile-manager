@@ -15,13 +15,22 @@ name: Release app (signed + auto-update feed)
 # Tauri compares the app version, so the version MUST increase for the updater
 # to deliver an update.
 #
-# NOTE: not yet validated by a real CI run — see src-tauri/SETUP-UPDATES.md
-# "first-run checklist" for the few things to confirm on the first release.
+# The updater artifacts (latest.json + .sig) are only emitted because
+# `bundle.createUpdaterArtifacts: true` is set in tauri.conf.json — without it
+# the publish-feed job has no latest.json to mirror.
+#
+# Iterating on publish-feed: dispatch with skip_build=true to re-publish the
+# feed from the existing release without re-running the ~15 min build.
 
 on:
   repository_dispatch:
     types: [mcp-server-updated]
   workflow_dispatch:
+    inputs:
+      skip_build:
+        description: "Skip the (slow ~15 min) app build and only re-publish the feed from the existing GitHub release. The build must have run at least once with createUpdaterArtifacts so the release already has latest.json + .sig."
+        type: boolean
+        default: false
 
 env:
   MCP_REPO: ZoozTech770/powerplatform-mcp-yossi
@@ -30,6 +39,10 @@ env:
 
 jobs:
   build:
+    # Skip the slow build when manually dispatched with skip_build=true (lets you
+    # iterate on publish-feed without waiting ~15 min for the Windows build).
+    # `inputs` is null for repository_dispatch, so the build still runs there.
+    if: ${{ inputs.skip_build != true }}
     permissions:
       contents: write
     # The `secrets` context is NOT allowed in `if:` conditions, so surface the
@@ -94,15 +107,27 @@ jobs:
     permissions:
       contents: read
       id-token: write # Azure OIDC
-    if: ${{ vars.ENABLE_BLOB_FEED == 'true' }}
+    # Run after a successful build, OR when the build was intentionally skipped
+    # (skip_build). `always()` lets the job evaluate even on a skipped dependency;
+    # the result guard still bails out on a real build failure/cancellation.
+    if: ${{ always() && vars.ENABLE_BLOB_FEED == 'true' && needs.build.result != 'failure' && needs.build.result != 'cancelled' }}
     steps:
+      - uses: actions/checkout@v4
+
+      # Derive the version here rather than from needs.build.outputs (which is
+      # empty when the build is skipped).
+      - name: Read app version
+        id: ver
+        shell: bash
+        run: echo "version=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
       - name: Download release assets (installers + latest.json + sigs)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           mkdir -p feed
-          gh release download "${{ needs.build.outputs.version }}" \
+          gh release download "${{ steps.ver.outputs.version }}" \
             --repo "${{ github.repository }}" --dir feed --clobber
 
       # Point latest.json's installer URLs at the Blob instead of the (private)
@@ -110,6 +135,10 @@ jobs:
       - name: Rewrite latest.json URLs to the Blob feed
         shell: bash
         run: |
+          if [ ! -f feed/latest.json ]; then
+            echo "::error::feed/latest.json not found in release ${{ steps.ver.outputs.version }}. The build must run once with bundle.createUpdaterArtifacts=true to produce it before you can use skip_build."
+            exit 1
+          fi
           BASE="https://${AZURE_STORAGE_ACCOUNT}.blob.core.windows.net/${AZURE_BLOB_CONTAINER}"
           jq --arg b "$BASE" '
             .platforms |= with_entries(
