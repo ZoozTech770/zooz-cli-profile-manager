@@ -4,37 +4,31 @@ name: Release app (signed + auto-update feed)
 # Tauri updater, publishes a GitHub release, and mirrors the updater feed
 # (installers + latest.json) to Azure Blob Storage.
 #
-# Triggers:
-#   * push a v* tag                 -> normal release
-#   * repository_dispatch           -> fired by the MCP server repo when a new
-#       (type: mcp-server-updated)     server.mjs is published, so the app
-#                                      rebuilds with it automatically
-#   * manual (workflow_dispatch)
+# Triggers (both run on the default branch `main`, which is what the Azure OIDC
+# federated credential trusts):
+#   * repository_dispatch (type: mcp-server-updated) — fired by the MCP server
+#       repo when a new server.mjs is published, so the app rebuilds with it
+#   * workflow_dispatch — manual
 #
-# This replaces build-all.yml once the secrets below are configured. See
-# src-tauri/SETUP-UPDATES.md for the one-time setup (signing key, tauri.conf
-# updater block, Cargo plugin, GitHub secrets, Azure Blob + OIDC).
+# To release a new version: bump `version` in package.json + tauri.conf.json,
+# push to main, then run this workflow (or let the MCP dispatch trigger it).
+# Tauri compares the app version, so the version MUST increase for the updater
+# to deliver an update.
+#
+# NOTE: not yet validated by a real CI run — see src-tauri/SETUP-UPDATES.md
+# "first-run checklist" for the few things to confirm on the first release.
 
 on:
-  push:
-    tags:
-      - "v*"
   repository_dispatch:
     types: [mcp-server-updated]
   workflow_dispatch:
 
 env:
-  # --- MCP server source (private repo holding server.mjs releases) ---
   MCP_REPO: ZoozTech770/powerplatform-mcp-yossi
-  # --- Azure Blob updater feed (EDIT THESE to your resources) ---
-  AZURE_STORAGE_ACCOUNT: REPLACE_WITH_STORAGE_ACCOUNT
+  AZURE_STORAGE_ACCOUNT: stzooztechautoresourcema
   AZURE_BLOB_CONTAINER: releases
 
 jobs:
-  # ────────────────────────────────────────────────────────────────────────
-  # 1) Build + sign per-OS; tauri-action publishes a (draft) GitHub release
-  #    with installers, signatures, and latest.json.
-  # ────────────────────────────────────────────────────────────────────────
   build:
     permissions:
       contents: write
@@ -45,6 +39,8 @@ jobs:
           - platform: macos-latest
           - platform: windows-latest
     runs-on: ${{ matrix.platform }}
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,23 +50,22 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # Refresh the bundled server with the latest published build. If the
-      # read token isn't set, fall back to the copy vendored in the repo.
+      # Refresh the bundled server with the latest published build; without the
+      # read token, fall back to the server.mjs vendored in the repo.
       - name: Fetch latest server.mjs from MCP repo
         if: ${{ secrets.MCP_REPO_READ_TOKEN != '' }}
         env:
           GH_TOKEN: ${{ secrets.MCP_REPO_READ_TOKEN }}
         shell: bash
         run: |
-          gh release download --repo "$MCP_REPO" \
-            --pattern server.mjs \
+          gh release download --repo "$MCP_REPO" --pattern server.mjs \
             --dir src-tauri/resources --clobber
-          echo "Bundled server.mjs refreshed from $MCP_REPO latest release."
+          echo "Bundled server.mjs refreshed from $MCP_REPO."
 
-      - name: Note when using vendored server
-        if: ${{ secrets.MCP_REPO_READ_TOKEN == '' }}
+      - name: Read app version
+        id: ver
         shell: bash
-        run: echo "MCP_REPO_READ_TOKEN not set — using the server.mjs vendored in src-tauri/resources."
+        run: echo "version=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: npm install
@@ -79,26 +74,22 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Required for the updater: signs artifacts and emits latest.json.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}
-          releaseName: "Zooz CLI Profile Manager __VERSION__"
-          releaseBody: "Automated release. Installs/updates via the in-app updater."
-          releaseDraft: true
+          tagName: v__VERSION__
+          releaseName: "Zooz CLI Profile Manager v__VERSION__"
+          releaseBody: "Installs/updates via the in-app updater."
+          # Published (not draft) so publish-feed can download assets by tag.
+          releaseDraft: false
           prerelease: false
 
-  # ────────────────────────────────────────────────────────────────────────
-  # 2) Mirror the release's updater feed to Azure Blob (runs once).
-  #    Skipped automatically until the Azure account + OIDC secrets exist.
-  # ────────────────────────────────────────────────────────────────────────
   publish-feed:
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # for Azure OIDC federated login
+      id-token: write # Azure OIDC
     if: ${{ vars.ENABLE_BLOB_FEED == 'true' }}
     steps:
       - name: Download release assets (installers + latest.json + sigs)
@@ -106,11 +97,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          TAG="${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}"
           mkdir -p feed
-          gh release download "$TAG" --repo "${{ github.repository }}" --dir feed --clobber
+          gh release download "${{ needs.build.outputs.version }}" \
+            --repo "${{ github.repository }}" --dir feed --clobber
 
-      - name: Azure login (OIDC — no stored secret)
+      # Point latest.json's installer URLs at the Blob instead of the (private)
+      # GitHub release, so the updater can fetch them anonymously.
+      - name: Rewrite latest.json URLs to the Blob feed
+        shell: bash
+        run: |
+          BASE="https://${AZURE_STORAGE_ACCOUNT}.blob.core.windows.net/${AZURE_BLOB_CONTAINER}"
+          jq --arg b "$BASE" '
+            .platforms |= with_entries(
+              .value.url = ($b + "/" + ((.value.url | split("/") | last) | @uri))
+            )' feed/latest.json > feed/latest.json.tmp
+          mv feed/latest.json.tmp feed/latest.json
+          echo "Rewritten latest.json:"; cat feed/latest.json
+
+      - name: Azure login (OIDC)
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -126,4 +130,4 @@ jobs:
             --destination "$AZURE_BLOB_CONTAINER" \
             --source feed \
             --overwrite true
-          echo "Updater feed published to https://$AZURE_STORAGE_ACCOUNT.blob.core.windows.net/$AZURE_BLOB_CONTAINER/latest.json"
+          echo "Feed published: https://$AZURE_STORAGE_ACCOUNT.blob.core.windows.net/$AZURE_BLOB_CONTAINER/latest.json"
