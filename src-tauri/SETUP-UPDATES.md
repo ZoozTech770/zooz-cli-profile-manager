@@ -1,81 +1,66 @@
-# Auto-update setup (Tauri updater + Azure Blob feed)
+# Updates: two channels
 
-The flow once finished: MCP repo publishes a new `server.mjs` → it dispatches the
-app repo → `release-app.yml` rebuilds, signs, and publishes the feed → installed
-apps update on next launch and ship the latest bundled server.
+The app keeps itself current through **two independent channels**:
+
+1. **MCP server** (frequent, small) — *decoupled, signed self-update.* The app
+   polls a signed feed on Azure Blob, and when a newer `server.mjs` is
+   published it downloads it, **verifies the minisign signature + sha256**, and
+   swaps it in. **No app release needed.** ✅ Built and live.
+2. **App shell** (rare) — the Tauri updater self-installs new signed app
+   versions. Needs one first release to activate (below).
+
+---
 
 ## ✅ Already done (by automation)
 
-- **Signing keypair generated** (password-less) at `~/.tauri/zooz-cli-updater.key`
-  (+ `.pub`). **Keep the private key safe / back it up — losing it breaks updates.**
-- **`TAURI_SIGNING_PRIVATE_KEY` secret** set on `ZoozTech770/zooz-cli-profile-manager`.
-  (No password secret needed — the key is password-less, so the empty
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` env resolves correctly.)
-- **Updater wired into the app:** public key + `endpoints` in `tauri.conf.json`;
-  `tauri-plugin-updater` + `tauri-plugin-process` in `Cargo.toml`; both registered
-  in `lib.rs`; `capabilities/default.json` created; startup check
-  (`checkForAppUpdate`) added to `src/main.js`.
-- **CI workflow** `.github/workflows/release-app.yml` is in place (guarded so it
-  no-ops until the secrets/vars below exist).
+- **Signing keypair** generated at `~/.tauri/zooz-cli-updater.key` (password-less).
+  **Back this up — losing it breaks both channels.** Public key embedded in
+  `tauri.conf.json` (app updater) and `src-tauri/src/mcp.rs` (server verify).
+- **Secrets set:** `TAURI_SIGNING_PRIVATE_KEY` on both repos; `AZURE_FEED_SAS`
+  (container-scoped write SAS, expires 2027-12-31) on the MCP repo;
+  `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID` + variable
+  `ENABLE_BLOB_FEED=true` on the app repo.
+- **Azure:** public `releases` container in storage account
+  `stzooztechautoresourcema` (RG `auto-deployment`); GitHub→Azure OIDC app
+  registration `github-zooz-cli-releases` with `Storage Blob Data Contributor`
+  on that account (trusts the app repo's `main` ref).
+- **Signed server feed is LIVE** at
+  `https://stzooztechautoresourcema.blob.core.windows.net/releases/mcp-server/`
+  (`server.mjs` + `.sig` + `server-manifest.json`, currently v1.0.0).
+- **CI:** MCP repo `release-server.yml` signs + publishes the feed on a tag;
+  app repo `release-app.yml` builds/signs the app and mirrors the updater feed.
+- **App code:** server self-update (`mcp_check_server_update` /
+  `mcp_update_server`) with signature+hash verification; MCP tab shows the
+  installed server version + an Update control; checked on open. 11 Rust unit
+  tests pass (incl. real-signature accept / tampered reject).
 
-## ⏳ Remaining (needs your cloud + credentials)
+## ⏳ What's left for you
 
-### 1. Azure Blob feed + OIDC
+1. **Merge both PRs:** `powerplatform-mcp-yossi#1` and `zooz-cli-profile-manager#1`.
+2. **App shell updater — one first release to activate it:** bump `version` in
+   `package.json` + `tauri.conf.json`, push to `main`, then run `release-app.yml`
+   (Actions tab). It signs the app and writes `latest.json` to the Blob. Until
+   this runs once, `checkForAppUpdate()` just no-ops (the endpoint 404s).
+3. **Retire `build-all.yml`** (delete it or drop its `push` trigger) so it
+   doesn't double-release alongside `release-app.yml`.
+4. *(Optional)* `MCP_REPO_READ_TOKEN` on the app repo lets the app build pull
+   the newest `server.mjs` to bundle. Low priority now — the bundled copy is
+   only a first-run/offline fallback; the decoupled feed keeps it current.
 
-```bash
-# Storage + container (public read is simplest; for private, use a SAS in the endpoint URL)
-az storage account create -n REPLACE_WITH_STORAGE_ACCOUNT -g <rg> -l westeurope --sku Standard_LRS
-az storage container create -n releases --account-name REPLACE_WITH_STORAGE_ACCOUNT --public-access blob
+## Publishing a new MCP server version (the common case)
 
-# App registration for GitHub OIDC (no stored Azure secret)
-az ad app create --display-name "github-zooz-cli-releases"
-az ad sp create --id <appId>
-az ad app federated-credential create --id <appId> --parameters '{
-  "name":"gh-zooz-cli-main",
-  "issuer":"https://token.actions.githubusercontent.com",
-  "subject":"repo:ZoozTech770/zooz-cli-profile-manager:ref:refs/heads/main",
-  "audiences":["api://AzureADTokenExchange"]
-}'
-# add a second federated-credential for tags if you release by tag:
-#   "subject":"repo:ZoozTech770/zooz-cli-profile-manager:ref:refs/tags/v*"
-az role assignment create --assignee <appId> \
-  --role "Storage Blob Data Contributor" \
-  --scope "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/REPLACE_WITH_STORAGE_ACCOUNT"
+In `powerplatform-mcp-yossi`: bump `version` in `package.json`, commit, then
+`git tag vX.Y.Z && git push --tags`. CI signs `server.mjs` and updates the feed.
+Every installed app then offers the update on next open and applies it after
+verifying the signature — **no app rebuild, no reinstall.**
+
+## Sanity check (server channel)
+
+The feed is already reachable:
 ```
-
-Then update the **storage account name** in two places:
-- `tauri.conf.json` → `plugins.updater.endpoints` (currently `REPLACE_WITH_STORAGE_ACCOUNT`)
-- `.github/workflows/release-app.yml` → `env.AZURE_STORAGE_ACCOUNT`
-
-### 2. Remaining GitHub secrets / variables
-
-On `ZoozTech770/zooz-cli-profile-manager` (Settings → Secrets and variables → Actions):
-
-| Name | Type | Purpose |
-|---|---|---|
-| `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID` | secrets | from the app registration above (OIDC login) |
-| `MCP_REPO_READ_TOKEN` | secret | fine-grained PAT, **Contents: Read** on `powerplatform-mcp-yossi` (to download the latest `server.mjs`). Optional — without it CI uses the `server.mjs` vendored in `src-tauri/resources`. |
-| `ENABLE_BLOB_FEED` | **variable** = `true` | turns on the `publish-feed` job |
-
-On `ZoozTech770/powerplatform-mcp-yossi`:
-
-| Name | Type | Purpose |
-|---|---|---|
-| `APP_REPO_DISPATCH_TOKEN` | secret | PAT with **Contents: Write** on the app repo, so a new server auto-triggers the app build |
-
-> Fine-grained PATs are created at github.com → Settings → Developer settings →
-> Fine-grained tokens (can't be minted via CLI).
-
-### 3. Cut over from the old workflow
-
-`build-all.yml` builds on every push to `main` and would double-release. Once
-`release-app.yml` works, delete `build-all.yml` (or remove its `push` trigger).
-Release thereafter by pushing a `vX.Y.Z` tag, or let the MCP repo's
-`mcp-server-updated` dispatch trigger it.
-
-### 4. Sanity check
-
-1. Push a `vX.Y.Z` tag on the app repo → `release-app.yml` produces signed
-   installers + `latest.json`, mirrors them to Blob.
-2. Install that version. Bump to the next tag, reopen the app → it should detect
-   and install the update, then relaunch with the new bundled server.
+curl https://stzooztechautoresourcema.blob.core.windows.net/releases/mcp-server/server-manifest.json
+# {"version":"1.0.0","sha256":"2241035c..."}
+```
+With the app installed, bump the MCP `package.json` to 1.0.1 and re-run the MCP
+release → the MCP tab shows "Server update available: 1.0.0 → 1.0.1" → Update →
+verified + applied. Restart Claude to use the new server.
