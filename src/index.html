@@ -33,6 +33,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
           Settings
         </button>
+        <button id="nav-mcp" class="nav-item" onclick="switchView('mcp')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+          MCP Server
+        </button>
       </nav>
 
       <div class="quick-actions">
@@ -184,6 +188,93 @@
               <a href="https://aka.ms/PowerAppsCLI" onclick="openUrl(this.href); return false;" class="guide-link">Standalone MSI download &#8599;</a>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- View: MCP Server -->
+      <div id="view-mcp" class="view-section" style="display:none">
+        <div class="scrollable-content" style="padding: 24px;">
+
+          <div class="settings-card install-guide">
+            <h4>Power Platform MCP Server</h4>
+            <p class="text-dim text-sm" style="margin-top: 4px;">
+              This app bundles the Power Platform MCP server. It lets AI tools (such as Claude
+              Desktop) manage Power Automate flows, Canvas Apps, connections, solutions, and
+              environments &#8212; running on the Azure CLI login you manage on the Profiles tab.
+            </p>
+
+            <div class="mcp-callout">
+              <strong>Heads up: bundling is not the same as being available in Claude.</strong>
+              Shipping the server inside this app does <em>not</em> make it appear in Claude (or any
+              other AI tool) on its own. You have to register it with the tool &#8212; use
+              &#8220;Add to Claude Desktop&#8221; below, or copy the config and paste it in yourself
+              &#8212; and then fully quit and reopen that tool.
+            </div>
+
+            <div id="mcp-status-list" class="cli-status-list" style="margin-top: 16px;">
+              <!-- Populated by JS -->
+            </div>
+
+            <div id="mcp-update-row" class="mcp-update-row">
+              <div>
+                <strong>Server updates</strong>
+                <div class="text-dim text-sm" id="mcp-update-status">Checking for a newer server&#8230;</div>
+              </div>
+              <button id="mcp-update-btn" class="btn-primary" style="display:none;" onclick="mcpUpdateServer()">Update server</button>
+            </div>
+
+            <div class="mcp-actions">
+              <button class="btn-primary" onclick="mcpAddToClaude()">Add to Claude Desktop</button>
+              <button class="btn-secondary" onclick="mcpRemoveFromClaude()">Remove from Claude Desktop</button>
+              <button class="btn-ghost mcp-refresh-btn" onclick="mcpRefresh()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+                Refresh status
+              </button>
+            </div>
+          </div>
+
+          <!-- Node prerequisite (shown only when Node is missing / too old) -->
+          <div id="mcp-node-guide" class="settings-card install-guide" style="margin-top: 24px; display:none;">
+            <h4>Node.js 18+ is required</h4>
+            <p class="text-dim text-sm" style="margin-top: 4px;">
+              The MCP server runs on Node.js. Install it, then click &#8220;Refresh status&#8221;.
+            </p>
+            <div class="guide-section">
+              <div class="guide-head">
+                <strong>Node.js (LTS)</strong>
+                <a href="https://nodejs.org/en/download" onclick="openUrl(this.href); return false;" class="guide-link">Official download &#8599;</a>
+              </div>
+              <div class="guide-label">winget (recommended)</div>
+              <div class="code-block">
+                <code>winget install -e --id OpenJS.NodeJS.LTS</code>
+                <button class="copy-btn" onclick="copyCommand(this, event)" title="Copy command">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Manual install snippet -->
+          <div class="settings-card install-guide" style="margin-top: 24px;">
+            <h4>Manual install (copy &amp; paste)</h4>
+            <p class="text-dim text-sm" style="margin-top: 4px;">
+              Prefer to do it yourself, or using a different client (VS Code, Cursor)? Add the snippet
+              below to your MCP client's config file, then fully restart it. For Claude Desktop the
+              file lives at:
+            </p>
+            <div class="code-block" style="margin-top: 8px;">
+              <code id="mcp-config-path">&#8230;</code>
+              <button class="copy-btn" onclick="copyToClipboard($('mcp-config-path').textContent, event)" title="Copy path">Copy</button>
+            </div>
+            <div class="guide-label" style="margin-top: 14px;">Config snippet</div>
+            <div class="code-block">
+              <code id="mcp-config-snippet">&#8230;</code>
+              <button class="copy-btn" onclick="copyToClipboard($('mcp-config-snippet').textContent, event)" title="Copy config">Copy</button>
+            </div>
+            <p class="text-dim text-sm" style="margin-top: 10px;">
+              If your config already has an <code>mcpServers</code> block, merge the
+              <code>"power-platform"</code> entry into it instead of replacing the whole file.
+            </p>
+          </div>
+
         </div>
       </div>
 

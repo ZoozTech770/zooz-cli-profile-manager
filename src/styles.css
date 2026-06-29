@@ -1093,6 +1093,61 @@ body {
   width: 140px;
 }
 
+/* --- MCP Server view --- */
+.mcp-callout {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.10);
+  color: var(--text-main);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.mcp-callout strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.mcp-actions .btn-ghost.mcp-refresh-btn {
+  width: auto;
+  padding: 8px 12px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.badge-ok {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.15);
+}
+.badge-warn {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.15);
+}
+
+.mcp-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  background: var(--bg-main);
+}
+
 /* --- Responsiveness --- */
 @media (max-width: 1200px) {
   .col-subscription-id, .col-env-type {

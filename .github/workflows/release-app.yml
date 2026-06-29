@@ -1,0 +1,133 @@
+name: Release app (signed + auto-update feed)
+
+# Builds the desktop app with the LATEST bundled MCP server, signs it for the
+# Tauri updater, publishes a GitHub release, and mirrors the updater feed
+# (installers + latest.json) to Azure Blob Storage.
+#
+# Triggers (both run on the default branch `main`, which is what the Azure OIDC
+# federated credential trusts):
+#   * repository_dispatch (type: mcp-server-updated) — fired by the MCP server
+#       repo when a new server.mjs is published, so the app rebuilds with it
+#   * workflow_dispatch — manual
+#
+# To release a new version: bump `version` in package.json + tauri.conf.json,
+# push to main, then run this workflow (or let the MCP dispatch trigger it).
+# Tauri compares the app version, so the version MUST increase for the updater
+# to deliver an update.
+#
+# NOTE: not yet validated by a real CI run — see src-tauri/SETUP-UPDATES.md
+# "first-run checklist" for the few things to confirm on the first release.
+
+on:
+  repository_dispatch:
+    types: [mcp-server-updated]
+  workflow_dispatch:
+
+env:
+  MCP_REPO: ZoozTech770/powerplatform-mcp-yossi
+  AZURE_STORAGE_ACCOUNT: stzooztechautoresourcema
+  AZURE_BLOB_CONTAINER: releases
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+          - platform: windows-latest
+    runs-on: ${{ matrix.platform }}
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Refresh the bundled server with the latest published build; without the
+      # read token, fall back to the server.mjs vendored in the repo.
+      - name: Fetch latest server.mjs from MCP repo
+        if: ${{ secrets.MCP_REPO_READ_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.MCP_REPO_READ_TOKEN }}
+        shell: bash
+        run: |
+          gh release download --repo "$MCP_REPO" --pattern server.mjs \
+            --dir src-tauri/resources --clobber
+          echo "Bundled server.mjs refreshed from $MCP_REPO."
+
+      - name: Read app version
+        id: ver
+        shell: bash
+        run: echo "version=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build + sign + release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "Zooz CLI Profile Manager v__VERSION__"
+          releaseBody: "Installs/updates via the in-app updater."
+          # Published (not draft) so publish-feed can download assets by tag.
+          releaseDraft: false
+          prerelease: false
+
+  publish-feed:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Azure OIDC
+    if: ${{ vars.ENABLE_BLOB_FEED == 'true' }}
+    steps:
+      - name: Download release assets (installers + latest.json + sigs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          mkdir -p feed
+          gh release download "${{ needs.build.outputs.version }}" \
+            --repo "${{ github.repository }}" --dir feed --clobber
+
+      # Point latest.json's installer URLs at the Blob instead of the (private)
+      # GitHub release, so the updater can fetch them anonymously.
+      - name: Rewrite latest.json URLs to the Blob feed
+        shell: bash
+        run: |
+          BASE="https://${AZURE_STORAGE_ACCOUNT}.blob.core.windows.net/${AZURE_BLOB_CONTAINER}"
+          jq --arg b "$BASE" '
+            .platforms |= with_entries(
+              .value.url = ($b + "/" + ((.value.url | split("/") | last) | @uri))
+            )' feed/latest.json > feed/latest.json.tmp
+          mv feed/latest.json.tmp feed/latest.json
+          echo "Rewritten latest.json:"; cat feed/latest.json
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Upload feed to Azure Blob
+        shell: bash
+        run: |
+          az storage blob upload-batch \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --auth-mode login \
+            --destination "$AZURE_BLOB_CONTAINER" \
+            --source feed \
+            --overwrite true
+          echo "Feed published: https://$AZURE_STORAGE_ACCOUNT.blob.core.windows.net/$AZURE_BLOB_CONTAINER/latest.json"
