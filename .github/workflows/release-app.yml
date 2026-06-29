@@ -32,6 +32,10 @@ jobs:
   build:
     permissions:
       contents: write
+    # The `secrets` context is NOT allowed in `if:` conditions, so surface the
+    # optional read token as a job-level env var and test that in the step `if`.
+    env:
+      MCP_REPO_READ_TOKEN: ${{ secrets.MCP_REPO_READ_TOKEN }}
     strategy:
       fail-fast: false
       matrix:
@@ -53,9 +57,9 @@ jobs:
       # Refresh the bundled server with the latest published build; without the
       # read token, fall back to the server.mjs vendored in the repo.
       - name: Fetch latest server.mjs from MCP repo
-        if: ${{ secrets.MCP_REPO_READ_TOKEN != '' }}
+        if: ${{ env.MCP_REPO_READ_TOKEN != '' }}
         env:
-          GH_TOKEN: ${{ secrets.MCP_REPO_READ_TOKEN }}
+          GH_TOKEN: ${{ env.MCP_REPO_READ_TOKEN }}
         shell: bash
         run: |
           gh release download --repo "$MCP_REPO" --pattern server.mjs \
