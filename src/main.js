@@ -190,6 +190,7 @@ async function initialize() {
 
   await refreshAccounts();
 
+  renderAppVersion();  // show the real installed app version in the footer
   checkForAppUpdate(); // fire-and-forget self-update check
 }
 
@@ -898,18 +899,50 @@ async function openUrl(url) {
   }
 }
 
+// --- App version (footer) ---
+// The footer used to hardcode "v1.1.0 / Up to date", so it lied after any
+// update. Read the real version from the Tauri app API instead.
+async function renderAppVersion() {
+  const el = document.getElementById('app-version');
+  if (!el) return;
+  try {
+    const app = window.__TAURI__ && window.__TAURI__.app;
+    if (app && app.getVersion) {
+      el.textContent = 'v' + (await app.getVersion());
+    } else {
+      el.textContent = '';
+    }
+  } catch (e) {
+    console.error('getVersion failed:', e);
+    el.textContent = '';
+  }
+}
+
+function setAppUpdateStatus(html) {
+  const el = document.getElementById('app-version-status');
+  if (el) el.innerHTML = html;
+}
+
 // --- App self-update (Tauri updater) ---
 async function checkForAppUpdate() {
   try {
     const updater = window.__TAURI__ && window.__TAURI__.updater;
     const process = window.__TAURI__ && window.__TAURI__.process;
-    if (!updater || !updater.check) return; // updater plugin not available
+    if (!updater || !updater.check) {
+      setAppUpdateStatus('<span class="dot"></span> Up to date');
+      return; // updater plugin not available
+    }
 
     const update = await updater.check();
-    if (!update || !update.available) return;
+    if (!update || !update.available) {
+      setAppUpdateStatus('<span class="dot"></span> Up to date');
+      return;
+    }
 
+    setAppUpdateStatus(`<span class="dot warn"></span> Updating to v${update.version}…`);
     setStatus(`Update ${update.version} available — downloading...`);
     await update.downloadAndInstall();
+    setAppUpdateStatus('<span class="dot warn"></span> Restarting…');
     setStatus('Update installed — restarting...');
     if (process && process.relaunch) {
       await process.relaunch();
@@ -917,6 +950,7 @@ async function checkForAppUpdate() {
   } catch (e) {
     // Never block startup on an update problem (offline, feed not configured, etc.)
     console.error('App update check failed:', e);
+    setAppUpdateStatus('<span class="dot warn"></span> Update check unavailable');
   }
 }
 
