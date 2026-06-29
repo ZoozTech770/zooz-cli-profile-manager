@@ -87,7 +87,8 @@ function switchView(view) {
   const titles = {
     'profiles': 'CLI Profiles',
     'tenants': 'Tenants',
-    'settings': 'Settings'
+    'settings': 'Settings',
+    'mcp': 'MCP Server'
   };
   $('view-title').textContent = titles[view];
 
@@ -95,6 +96,8 @@ function switchView(view) {
     renderTenantsView();
   } else if (view === 'settings') {
     renderSettingsView();
+  } else if (view === 'mcp') {
+    mcpRefresh();
   }
 }
 
@@ -186,6 +189,8 @@ async function initialize() {
   }
 
   await refreshAccounts();
+
+  checkForAppUpdate(); // fire-and-forget self-update check
 }
 
 // --- Accounts ---
@@ -558,6 +563,99 @@ function renderSettingsView() {
   `;
 }
 
+// --- MCP Server ---
+async function mcpRefresh() {
+  try {
+    const status = await invoke('mcp_status');
+    renderMcpStatus(status);
+  } catch (e) {
+    setStatus('MCP status error: ' + e);
+  }
+
+  // Load the copy-paste snippet + config path.
+  try {
+    const snip = await invoke('mcp_get_config_snippet');
+    $('mcp-config-path').textContent = snip.config_path;
+    $('mcp-config-snippet').textContent = snip.snippet;
+  } catch (e) {
+    $('mcp-config-snippet').textContent = '// Could not build snippet: ' + e;
+  }
+}
+
+function mcpBadge(ok) {
+  return ok
+    ? '<span class="badge badge-ok">Yes</span>'
+    : '<span class="badge badge-warn">No</span>';
+}
+
+function renderMcpStatus(status) {
+  const node = status.node;
+  const nodeReady = node.installed && node.meets_minimum;
+
+  // Show the Node install guide only when it's missing or too old.
+  $('mcp-node-guide').style.display = nodeReady ? 'none' : 'block';
+
+  let nodeLabel;
+  if (!node.installed) {
+    nodeLabel = mcpBadge(false) + ' Not installed';
+  } else if (!node.meets_minimum) {
+    nodeLabel = mcpBadge(false) + ` Found ${escapeHtml(node.version)} (needs v18+)`;
+  } else {
+    nodeLabel = mcpBadge(true) + ` ${escapeHtml(node.version)}`;
+  }
+
+  $('mcp-status-list').innerHTML = `
+    <div class="cli-status-item">
+      <div>
+        <strong>Node.js runtime</strong>
+        <div class="text-dim text-sm">Required to run the server</div>
+      </div>
+      <div>${nodeLabel}</div>
+    </div>
+    <div class="cli-status-item">
+      <div>
+        <strong>Server bundled with this app</strong>
+        <div class="text-dim text-sm">${escapeHtml(status.server_path || 'Not yet copied')}</div>
+      </div>
+      <div>${mcpBadge(status.server_present)}</div>
+    </div>
+    <div class="cli-status-item">
+      <div>
+        <strong>Registered in Claude Desktop</strong>
+        <div class="text-dim text-sm">Appears in Claude only after a full restart</div>
+      </div>
+      <div>${mcpBadge(status.registered_in_claude)}</div>
+    </div>
+  `;
+}
+
+async function mcpAddToClaude() {
+  showOverlay('Adding server to Claude Desktop...');
+  try {
+    await invoke('mcp_register');
+    setStatus('Added to Claude. Fully quit and reopen Claude Desktop to see it.');
+    await mcpRefresh();
+  } catch (e) {
+    setStatus('Failed to add: ' + e);
+  } finally {
+    hideOverlay();
+  }
+}
+
+async function mcpRemoveFromClaude() {
+  if (!confirm('Remove the Power Platform server from the Claude Desktop config?')) return;
+  showOverlay('Removing server from Claude Desktop...');
+  try {
+    const removed = await invoke('mcp_unregister');
+    setStatus(removed ? 'Removed. Restart Claude Desktop to apply.' : 'It was not registered.');
+    await mcpRefresh();
+  } catch (e) {
+    setStatus('Failed to remove: ' + e);
+  } finally {
+    hideOverlay();
+  }
+}
+
 function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text;
@@ -759,6 +857,28 @@ async function openUrl(url) {
     await invoke('open_url', { url });
   } catch (e) {
     console.error('Failed to open URL', e);
+  }
+}
+
+// --- App self-update (Tauri updater) ---
+async function checkForAppUpdate() {
+  try {
+    const updater = window.__TAURI__ && window.__TAURI__.updater;
+    const process = window.__TAURI__ && window.__TAURI__.process;
+    if (!updater || !updater.check) return; // updater plugin not available
+
+    const update = await updater.check();
+    if (!update || !update.available) return;
+
+    setStatus(`Update ${update.version} available — downloading...`);
+    await update.downloadAndInstall();
+    setStatus('Update installed — restarting...');
+    if (process && process.relaunch) {
+      await process.relaunch();
+    }
+  } catch (e) {
+    // Never block startup on an update problem (offline, feed not configured, etc.)
+    console.error('App update check failed:', e);
   }
 }
 

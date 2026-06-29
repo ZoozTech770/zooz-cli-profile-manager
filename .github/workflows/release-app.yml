@@ -1,0 +1,129 @@
+name: Release app (signed + auto-update feed)
+
+# Builds the desktop app with the LATEST bundled MCP server, signs it for the
+# Tauri updater, publishes a GitHub release, and mirrors the updater feed
+# (installers + latest.json) to Azure Blob Storage.
+#
+# Triggers:
+#   * push a v* tag                 -> normal release
+#   * repository_dispatch           -> fired by the MCP server repo when a new
+#       (type: mcp-server-updated)     server.mjs is published, so the app
+#                                      rebuilds with it automatically
+#   * manual (workflow_dispatch)
+#
+# This replaces build-all.yml once the secrets below are configured. See
+# src-tauri/SETUP-UPDATES.md for the one-time setup (signing key, tauri.conf
+# updater block, Cargo plugin, GitHub secrets, Azure Blob + OIDC).
+
+on:
+  push:
+    tags:
+      - "v*"
+  repository_dispatch:
+    types: [mcp-server-updated]
+  workflow_dispatch:
+
+env:
+  # --- MCP server source (private repo holding server.mjs releases) ---
+  MCP_REPO: ZoozTech770/powerplatform-mcp-yossi
+  # --- Azure Blob updater feed (EDIT THESE to your resources) ---
+  AZURE_STORAGE_ACCOUNT: REPLACE_WITH_STORAGE_ACCOUNT
+  AZURE_BLOB_CONTAINER: releases
+
+jobs:
+  # ────────────────────────────────────────────────────────────────────────
+  # 1) Build + sign per-OS; tauri-action publishes a (draft) GitHub release
+  #    with installers, signatures, and latest.json.
+  # ────────────────────────────────────────────────────────────────────────
+  build:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+          - platform: windows-latest
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Refresh the bundled server with the latest published build. If the
+      # read token isn't set, fall back to the copy vendored in the repo.
+      - name: Fetch latest server.mjs from MCP repo
+        if: ${{ secrets.MCP_REPO_READ_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.MCP_REPO_READ_TOKEN }}
+        shell: bash
+        run: |
+          gh release download --repo "$MCP_REPO" \
+            --pattern server.mjs \
+            --dir src-tauri/resources --clobber
+          echo "Bundled server.mjs refreshed from $MCP_REPO latest release."
+
+      - name: Note when using vendored server
+        if: ${{ secrets.MCP_REPO_READ_TOKEN == '' }}
+        shell: bash
+        run: echo "MCP_REPO_READ_TOKEN not set — using the server.mjs vendored in src-tauri/resources."
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build + sign + release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Required for the updater: signs artifacts and emits latest.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}
+          releaseName: "Zooz CLI Profile Manager __VERSION__"
+          releaseBody: "Automated release. Installs/updates via the in-app updater."
+          releaseDraft: true
+          prerelease: false
+
+  # ────────────────────────────────────────────────────────────────────────
+  # 2) Mirror the release's updater feed to Azure Blob (runs once).
+  #    Skipped automatically until the Azure account + OIDC secrets exist.
+  # ────────────────────────────────────────────────────────────────────────
+  publish-feed:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for Azure OIDC federated login
+    if: ${{ vars.ENABLE_BLOB_FEED == 'true' }}
+    steps:
+      - name: Download release assets (installers + latest.json + sigs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', github.run_number) }}"
+          mkdir -p feed
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir feed --clobber
+
+      - name: Azure login (OIDC — no stored secret)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Upload feed to Azure Blob
+        shell: bash
+        run: |
+          az storage blob upload-batch \
+            --account-name "$AZURE_STORAGE_ACCOUNT" \
+            --auth-mode login \
+            --destination "$AZURE_BLOB_CONTAINER" \
+            --source feed \
+            --overwrite true
+          echo "Updater feed published to https://$AZURE_STORAGE_ACCOUNT.blob.core.windows.net/$AZURE_BLOB_CONTAINER/latest.json"
