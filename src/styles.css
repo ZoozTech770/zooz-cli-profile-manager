@@ -294,6 +294,10 @@ body {
   background-color: var(--success);
 }
 
+.dot.warn {
+  background-color: var(--warning, #d97706);
+}
+
 /* --- Main Content --- */
 .main-content {
   flex: 1;
