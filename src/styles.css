@@ -548,6 +548,9 @@ body {
   flex: 1;
   overflow-y: auto;
   padding: 0 32px 20px 32px;
+  /* Query container: card columns hide based on the space the cards actually
+     have here, not the viewport (which ignores the 260px sidebar). */
+  container-type: inline-size;
 }
 
 /* --- Lists --- */
@@ -568,7 +571,7 @@ body {
   border: 1px solid var(--border-light);
   border-radius: var(--radius);
   padding: 16px 20px;
-  gap: 24px;
+  gap: 16px;
   box-shadow: var(--shadow-sm);
   position: relative;
   transition: box-shadow 0.2s, transform 0.2s;
@@ -639,9 +642,9 @@ body {
 
 .card-name {
   width: 140px;
+  min-width: 48px; /* shrink+ellipsize under space pressure instead of forcing overflow */
   font-weight: 600;
   font-size: 15px;
-  flex-shrink: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1153,19 +1156,22 @@ body {
 }
 
 /* --- Responsiveness --- */
-@media (max-width: 1200px) {
+/* Keyed to the scroll container's width (see .scrollable-content), so columns
+   drop as the cards run out of room instead of overflowing horizontally.
+   Thresholds are content-area widths ≈ window width − 325px (sidebar+padding). */
+@container (max-width: 900px) {
   .col-subscription-id, .col-env-type {
     display: none !important;
   }
 }
 
-@media (max-width: 1000px) {
+@container (max-width: 780px) {
   .col-tenant, .col-environment, .col-url {
     display: none !important;
   }
 }
 
-@media (max-width: 800px) {
+@container (max-width: 640px) {
   .col-subscription {
     display: none !important;
   }
