@@ -28,7 +28,8 @@
     "createUpdaterArtifacts": true,
     "targets": "all",
     "resources": [
-      "resources/server.mjs"
+      "resources/server.mjs",
+      "resources/skills/power-automate-flows/**/*"
     ],
     "icon": [
       "icons/32x32.png",

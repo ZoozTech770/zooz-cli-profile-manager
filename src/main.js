@@ -88,7 +88,8 @@ function switchView(view) {
     'profiles': 'CLI Profiles',
     'tenants': 'Tenants',
     'settings': 'Settings',
-    'mcp': 'MCP Server'
+    'mcp': 'MCP Server',
+    'skills': 'Skills'
   };
   $('view-title').textContent = titles[view];
 
@@ -98,6 +99,8 @@ function switchView(view) {
     renderSettingsView();
   } else if (view === 'mcp') {
     mcpRefresh();
+  } else if (view === 'skills') {
+    skillsRefresh();
   }
 }
 
@@ -690,6 +693,73 @@ async function mcpRemoveFromClaude() {
     await mcpRefresh();
   } catch (e) {
     setStatus('Failed to remove: ' + e);
+  } finally {
+    hideOverlay();
+  }
+}
+
+// --- Skills (Claude Code) ---
+async function skillsRefresh() {
+  try {
+    const status = await invoke('skill_status');
+    $('skill-root-path').textContent = status.skills_root;
+    $('skill-install-btn').textContent = status.installed ? 'Reinstall / update' : 'Install skill';
+    $('skill-status-list').innerHTML = `
+      <div class="cli-status-item">
+        <div>
+          <strong>Installed for Claude Code</strong>
+          <div class="text-dim text-sm">${escapeHtml(status.install_path)}</div>
+        </div>
+        <div>${mcpBadge(status.installed)}</div>
+      </div>
+    `;
+  } catch (e) {
+    setStatus('Skill status error: ' + e);
+  }
+}
+
+async function skillInstall() {
+  showOverlay('Installing skill…');
+  try {
+    await invoke('skill_install');
+    setStatus('Skill installed. Start a new Claude Code session to use it.');
+    await skillsRefresh();
+  } catch (e) {
+    setStatus('Failed to install: ' + e);
+  } finally {
+    hideOverlay();
+  }
+}
+
+async function skillRemove() {
+  if (!confirm('Remove the power-automate-flows skill from ~/.claude/skills?')) return;
+  showOverlay('Removing skill…');
+  try {
+    const removed = await invoke('skill_uninstall');
+    setStatus(removed ? 'Skill removed.' : 'It was not installed.');
+    await skillsRefresh();
+  } catch (e) {
+    setStatus('Failed to remove: ' + e);
+  } finally {
+    hideOverlay();
+  }
+}
+
+async function skillOpenFolder() {
+  try {
+    await invoke('skill_open_folder');
+  } catch (e) {
+    setStatus('Could not open the skills folder: ' + e);
+  }
+}
+
+async function skillDownload() {
+  showOverlay('Packaging the skill…');
+  try {
+    const out = await invoke('skill_export');
+    setStatus('Downloaded ' + out);
+  } catch (e) {
+    setStatus('Download failed: ' + e);
   } finally {
     hideOverlay();
   }
