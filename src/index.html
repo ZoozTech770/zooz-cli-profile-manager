@@ -37,6 +37,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
           MCP Server
         </button>
+        <button id="nav-skills" class="nav-item" onclick="switchView('skills')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+          Skills
+        </button>
       </nav>
 
       <div class="quick-actions">
@@ -272,6 +276,64 @@
             <p class="text-dim text-sm" style="margin-top: 10px;">
               If your config already has an <code>mcpServers</code> block, merge the
               <code>"power-platform"</code> entry into it instead of replacing the whole file.
+            </p>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- View: Skills -->
+      <div id="view-skills" class="view-section" style="display:none">
+        <div class="scrollable-content" style="padding: 24px;">
+
+          <div class="settings-card install-guide">
+            <h4>Power Automate skill</h4>
+            <p class="text-dim text-sm" style="margin-top: 4px;">
+              This app bundles the <code>power-automate-flows</code> skill for
+              <strong>Claude Code</strong> &#8212; it teaches Claude how to author, edit, validate,
+              and troubleshoot Power Automate cloud flows. Install it into your personal skills
+              folder with one click, or download a copy to install by hand.
+            </p>
+
+            <div class="mcp-callout">
+              Pairs with the Power Platform MCP server on the <strong>MCP Server</strong> tab: the
+              skill supplies the know-how, the server supplies the tools to actually run flows.
+              After installing, <strong>start a new Claude Code session</strong> so it picks up the skill.
+            </div>
+
+            <div id="skill-status-list" class="cli-status-list" style="margin-top: 16px;">
+              <!-- Populated by JS -->
+            </div>
+
+            <div class="mcp-actions">
+              <button id="skill-install-btn" class="btn-primary" onclick="skillInstall()">Install skill</button>
+              <button class="btn-secondary" onclick="skillRemove()">Remove skill</button>
+              <button class="btn-ghost mcp-refresh-btn" onclick="skillsRefresh()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+                Refresh status
+              </button>
+            </div>
+          </div>
+
+          <!-- Manual install -->
+          <div class="settings-card install-guide" style="margin-top: 24px;">
+            <h4>Manual install</h4>
+            <p class="text-dim text-sm" style="margin-top: 4px;">
+              Prefer to do it yourself? Skills live in this folder &#8212; drop the
+              <code>power-automate-flows</code> folder inside it, then start a new Claude Code session:
+            </p>
+            <div class="code-block" style="margin-top: 8px;">
+              <code id="skill-root-path">&#8230;</code>
+              <button class="copy-btn" onclick="copyToClipboard($('skill-root-path').textContent, event)" title="Copy path">Copy</button>
+            </div>
+            <div class="mcp-actions" style="margin-top: 14px;">
+              <button class="btn-secondary" onclick="skillOpenFolder()">Open skills folder</button>
+              <button class="btn-secondary" onclick="skillDownload()">Download a copy (.skill)</button>
+            </div>
+            <p class="text-dim text-sm" style="margin-top: 10px;">
+              A <code>.skill</code> file is a zip archive &#8212; to install it by hand, extract its
+              <code>power-automate-flows</code> folder into the path above. (The one-click
+              <strong>Install skill</strong> button does this for you.)
             </p>
           </div>
 
