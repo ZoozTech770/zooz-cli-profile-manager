@@ -96,7 +96,18 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Zooz CLI Profile Manager v__VERSION__"
-          releaseBody: "Installs/updates via the in-app updater."
+          releaseBody: |
+            Installs/updates via the in-app updater.
+
+            **macOS:** this app isn't Apple-notarized, so a fresh download is
+            quarantined and Gatekeeper reports it as "damaged and can't be opened."
+            Clear the quarantine flag once, after installing:
+
+            ```
+            xattr -dr com.apple.quarantine "/Applications/Zooz CLI Profile Manager.app"
+            ```
+
+            (Auto-updates after that don't re-quarantine, so this is a one-time step.)
           # Published (not draft) so publish-feed can download assets by tag.
           releaseDraft: false
           prerelease: false

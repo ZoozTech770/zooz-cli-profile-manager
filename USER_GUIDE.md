@@ -173,6 +173,7 @@ Open **Settings** from the sidebar. It has two cards:
 | **A profile is missing after signing in elsewhere** | Click **Refresh** in the header. |
 | **Install-guide / environment links don't open** | They open in your system browser via the app's backend. If nothing happens, copy the URL and open it manually. |
 | **Versions look stale in Settings** | The CLI version is detected at startup — restart the app after updating a CLI. |
+| **macOS: "app is damaged and can't be opened"** | The app isn't Apple-notarized, so macOS quarantines the download. Clear it once after installing: `xattr -dr com.apple.quarantine "/Applications/Zooz CLI Profile Manager.app"`. Auto-updates after that don't re-quarantine. |
 
 ---
 
