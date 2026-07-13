@@ -97,13 +97,25 @@ pub struct ServerUpdateInfo {
 // Node detection
 // ─────────────────────────────────────────────────────────────────────────
 
-fn run_node_version() -> Result<String, String> {
+/// Resolve the Node.js executable. Like the CLI tools, a desktop app launched
+/// from Explorer may not inherit user-profile PATH entries, so probe the common
+/// install location first and fall back to a bare PATH lookup.
+fn node_program() -> std::ffi::OsString {
+    #[allow(unused_mut)]
+    let mut candidates: Vec<PathBuf> = Vec::new();
     #[cfg(target_os = "windows")]
-    let program = "node.exe";
-    #[cfg(not(target_os = "windows"))]
-    let program = "node";
+    {
+        candidates.push(PathBuf::from(r"C:\Program Files\nodejs\node.exe"));
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            candidates.push(PathBuf::from(pf).join("nodejs").join("node.exe"));
+        }
+    }
+    let bare = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
+    crate::commands::resolve_exe(bare, &candidates)
+}
 
-    let mut cmd = Command::new(program);
+fn run_node_version() -> Result<String, String> {
+    let mut cmd = Command::new(node_program());
     cmd.arg("--version");
 
     #[cfg(target_os = "windows")]

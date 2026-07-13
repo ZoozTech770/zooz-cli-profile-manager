@@ -4,6 +4,13 @@
 // Group notes under added / fixed / changed; omit any group that's empty.
 const CHANGELOG = [
   {
+    version: '1.4.1',
+    date: '2026-07-13',
+    fixed: [
+      'CLI detection now finds tools installed under your user profile (e.g. the Power Platform CLI in ~/.dotnet/tools) instead of only those on the system PATH — fixes "Power Platform CLI: Not installed" when pac is actually installed. Same real-path resolution applied to Azure CLI and the Node.js check.',
+    ],
+  },
+  {
     version: '1.4.0',
     date: '2026-07-13',
     added: [

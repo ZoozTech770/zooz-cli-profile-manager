@@ -1,5 +1,7 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 use std::process::Command;
 
 #[cfg(target_os = "windows")]
@@ -42,8 +44,65 @@ const PAC_COMMAND: &str = "pac";
 #[cfg(not(target_os = "windows"))]
 const PAC_COMMAND: &str = "pac";
 
+/// Resolve a CLI executable to a concrete path.
+///
+/// A GUI process launched from Explorer/Start does not reliably inherit
+/// user-profile `PATH` entries — e.g. .NET global tools live in
+/// `%USERPROFILE%\.dotnet\tools`, which is added to the *user* PATH and is
+/// often absent from the environment a desktop app is launched with. A bare
+/// `Command::new("pac")` then fails to resolve even though `pac` works in a
+/// terminal. So check the tool's real install location(s) first, and only
+/// fall back to the bare name (PATH lookup) when none exist on disk.
+pub(crate) fn resolve_exe(bare: &str, candidates: &[PathBuf]) -> OsString {
+    for c in candidates {
+        if c.is_file() {
+            return c.clone().into_os_string();
+        }
+    }
+    OsString::from(bare)
+}
+
+/// The user's home directory (`%USERPROFILE%` / `$HOME`), if set.
+pub(crate) fn tool_home() -> Option<PathBuf> {
+    let key = if cfg!(target_os = "windows") {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    };
+    std::env::var_os(key).map(PathBuf::from)
+}
+
+/// pac is a .NET global tool, installed to `<home>/.dotnet/tools/pac[.exe]`.
+fn pac_program() -> OsString {
+    let mut candidates = Vec::new();
+    if let Some(home) = tool_home() {
+        let tools = home.join(".dotnet").join("tools");
+        #[cfg(target_os = "windows")]
+        candidates.push(tools.join("pac.exe"));
+        #[cfg(not(target_os = "windows"))]
+        candidates.push(tools.join("pac"));
+    }
+    resolve_exe(PAC_COMMAND, &candidates)
+}
+
+/// az installs to a fixed `wbin` directory under Program Files on Windows.
+fn az_program() -> OsString {
+    #[allow(unused_mut)]
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        candidates.push(PathBuf::from(
+            r"C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd",
+        ));
+        candidates.push(PathBuf::from(
+            r"C:\Program Files (x86)\Microsoft SDKs\Azure\CLI2\wbin\az.cmd",
+        ));
+    }
+    resolve_exe(AZ_COMMAND, &candidates)
+}
+
 fn run_az(args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(AZ_COMMAND);
+    let mut cmd = Command::new(az_program());
     cmd.args(args);
 
     #[cfg(target_os = "windows")]
@@ -70,7 +129,7 @@ fn run_az(args: &[&str]) -> Result<String, String> {
 }
 
 fn run_pac(args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(PAC_COMMAND);
+    let mut cmd = Command::new(pac_program());
     cmd.args(args);
 
     #[cfg(target_os = "windows")]
@@ -97,7 +156,7 @@ fn run_pac(args: &[&str]) -> Result<String, String> {
 }
 
 // ponytail: run_az/run_pac keep their own spawn copy; only the new *_ok helpers share this.
-fn spawn_cli(program: &str, args: &[&str], not_found_msg: &str) -> Result<std::process::Output, String> {
+fn spawn_cli(program: impl AsRef<OsStr>, args: &[&str], not_found_msg: &str) -> Result<std::process::Output, String> {
     let mut cmd = Command::new(program);
     cmd.args(args);
 
@@ -117,12 +176,12 @@ fn spawn_cli(program: &str, args: &[&str], not_found_msg: &str) -> Result<std::p
 }
 
 fn run_az_ok(args: &[&str]) -> Result<bool, String> {
-    let out = spawn_cli(AZ_COMMAND, args, "Azure CLI is not installed.")?;
+    let out = spawn_cli(az_program(), args, "Azure CLI is not installed.")?;
     Ok(out.status.success())
 }
 
 fn run_pac_ok(args: &[&str]) -> Result<bool, String> {
-    let out = spawn_cli(PAC_COMMAND, args, "Power Platform CLI is not installed.")?;
+    let out = spawn_cli(pac_program(), args, "Power Platform CLI is not installed.")?;
     Ok(out.status.success())
 }
 
@@ -457,6 +516,23 @@ Active Display Name                      Environment ID                       En
     fn no_stale_duplicate_when_only_active_matches() {
         let accts = vec![mk_acct("12", true, "a@x.com", "https://prod.crm4.dynamics.com/")];
         assert_eq!(find_stale_duplicate(&accts, "a@x.com", "https://prod.crm4.dynamics.com/"), None);
+    }
+
+    #[test]
+    fn resolve_exe_prefers_existing_candidate_then_falls_back_to_path() {
+        // A real file on disk (the test binary itself) wins over a missing one.
+        let existing = std::env::current_exe().unwrap();
+        let missing = PathBuf::from("/no/such/dir/pac.exe");
+        assert_eq!(
+            resolve_exe("pac", &[missing.clone(), existing.clone()]),
+            existing.into_os_string()
+        );
+
+        // No candidate exists on disk -> fall back to the bare name for PATH lookup.
+        assert_eq!(resolve_exe("pac", &[missing]), OsString::from("pac"));
+
+        // No candidates at all -> bare name.
+        assert_eq!(resolve_exe("node", &[]), OsString::from("node"));
     }
 }
 
