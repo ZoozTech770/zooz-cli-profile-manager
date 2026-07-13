@@ -13,9 +13,10 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::{AppHandle, Manager};
 
@@ -60,13 +61,27 @@ pub struct NodeInfo {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ClaudeTargetStatus {
+    /// "Claude Code" / "Claude Desktop".
+    pub label: String,
+    /// The config file this target reads/writes.
+    pub path: String,
+    /// Whether that product appears installed on this machine.
+    pub present: bool,
+    /// Whether our server is currently registered in it.
+    pub registered: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct McpStatus {
     pub node: NodeInfo,
     pub server_path: String,
     pub server_present: bool,
     pub server_version: String,
+    /// Aggregate: registered in at least one target.
     pub registered_in_claude: bool,
-    pub claude_config_path: String,
+    /// Per-product registration status (Claude Code, Claude Desktop).
+    pub targets: Vec<ClaudeTargetStatus>,
 }
 
 #[derive(Debug, Serialize)]
@@ -201,31 +216,99 @@ fn bundled_server_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(res.join("resources").join(SERVER_FILENAME))
 }
 
-#[cfg(target_os = "windows")]
-fn claude_config_path() -> Result<PathBuf, String> {
-    let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA not set".to_string())?;
-    Ok(PathBuf::from(appdata)
-        .join("Claude")
-        .join("claude_desktop_config.json"))
+/// User home directory (`%USERPROFILE%` / `$HOME`).
+fn home_dir() -> Option<PathBuf> {
+    let key = if cfg!(target_os = "windows") {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    };
+    std::env::var_os(key).map(PathBuf::from)
 }
 
-#[cfg(target_os = "macos")]
-fn claude_config_path() -> Result<PathBuf, String> {
-    let home = std::env::var("HOME").map_err(|_| "HOME not set".to_string())?;
-    Ok(PathBuf::from(home)
-        .join("Library")
-        .join("Application Support")
-        .join("Claude")
-        .join("claude_desktop_config.json"))
+/// Pure computation of Claude Code's user config file, so it's unit-testable
+/// without mutating process env. With `CLAUDE_CONFIG_DIR` set, the config lives
+/// at `$CLAUDE_CONFIG_DIR/.claude.json`; otherwise at `~/.claude.json`.
+fn code_config_path_from(config_dir_env: Option<&OsStr>, home: &Path) -> PathBuf {
+    match config_dir_env {
+        Some(d) if !d.is_empty() => PathBuf::from(d).join(".claude.json"),
+        _ => home.join(".claude.json"),
+    }
 }
 
-#[cfg(target_os = "linux")]
-fn claude_config_path() -> Result<PathBuf, String> {
-    let home = std::env::var("HOME").map_err(|_| "HOME not set".to_string())?;
-    Ok(PathBuf::from(home)
-        .join(".config")
-        .join("Claude")
-        .join("claude_desktop_config.json"))
+/// Claude Code's user-scope MCP config file (honors `CLAUDE_CONFIG_DIR`).
+fn claude_code_config_path() -> Option<PathBuf> {
+    let home = home_dir()?;
+    Some(code_config_path_from(
+        std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
+        &home,
+    ))
+}
+
+/// Claude Code's config directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`) — the
+/// parent of `skills/`, `agents/`, `settings.json`, etc.
+pub(crate) fn claude_config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        if !dir.is_empty() {
+            return Some(PathBuf::from(dir));
+        }
+    }
+    home_dir().map(|h| h.join(".claude"))
+}
+
+/// Claude Desktop's MCP config file (a different app from Claude Code).
+fn claude_desktop_config_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA").map(|appdata| {
+            PathBuf::from(appdata)
+                .join("Claude")
+                .join("claude_desktop_config.json")
+        })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        home_dir().map(|h| {
+            h.join("Library")
+                .join("Application Support")
+                .join("Claude")
+                .join("claude_desktop_config.json")
+        })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        home_dir().map(|h| {
+            h.join(".config")
+                .join("Claude")
+                .join("claude_desktop_config.json")
+        })
+    }
+}
+
+/// The Claude products we try to register into, in priority order.
+/// Skips a product whose config path can't be resolved on this OS.
+fn claude_targets() -> Vec<(&'static str, PathBuf)> {
+    let mut targets = Vec::new();
+    if let Some(code) = claude_code_config_path() {
+        targets.push(("Claude Code", code));
+    }
+    if let Some(desktop) = claude_desktop_config_path() {
+        targets.push(("Claude Desktop", desktop));
+    }
+    targets
+}
+
+/// Whether a product appears installed: its config file exists, or the
+/// directory it lives in does (so a first-time registration still counts the
+/// product as present rather than inventing a config for something unused).
+fn target_present(label: &str, path: &Path) -> bool {
+    if path.exists() {
+        return true;
+    }
+    match label {
+        "Claude Code" => claude_config_dir().map(|d| d.exists()).unwrap_or(false),
+        _ => path.parent().map(|p| p.exists()).unwrap_or(false),
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -367,27 +450,52 @@ fn write_config(path: &PathBuf, root: &Value) -> Result<(), String> {
 
 #[tauri::command]
 pub fn mcp_register(app: AppHandle) -> Result<String, String> {
-    // Make sure the server file is in place before pointing the config at it.
+    // Make sure the server file is in place before pointing any config at it.
     let server_path = mcp_sync_server(app.clone())?;
-    let cfg_path = claude_config_path()?;
-    let mut root = read_config(&cfg_path)?;
-    upsert_mcp_entry(&mut root, MCP_SERVER_KEY, server_entry(&server_path));
-    write_config(&cfg_path, &root)?;
-    Ok(cfg_path.to_string_lossy().to_string())
+    let targets = claude_targets();
+
+    // Register into each product that appears installed. The bundled skill goes
+    // to Claude Code, so pair the server there too — not only Claude Desktop.
+    let mut written: Vec<String> = Vec::new();
+    for (label, path) in &targets {
+        if !target_present(label, path) {
+            continue;
+        }
+        let mut root = read_config(path)?;
+        upsert_mcp_entry(&mut root, MCP_SERVER_KEY, server_entry(&server_path));
+        write_config(path, &root)?;
+        written.push(format!("{} ({})", label, path.display()));
+    }
+
+    // Nothing detected as installed → default to Claude Code so the server is at
+    // least where this app's skill lives.
+    if written.is_empty() {
+        let code = claude_code_config_path()
+            .ok_or_else(|| "Could not resolve a Claude config location.".to_string())?;
+        let mut root = read_config(&code)?;
+        upsert_mcp_entry(&mut root, MCP_SERVER_KEY, server_entry(&server_path));
+        write_config(&code, &root)?;
+        written.push(format!("Claude Code ({})", code.display()));
+    }
+
+    Ok(written.join(", "))
 }
 
 #[tauri::command]
 pub fn mcp_unregister() -> Result<bool, String> {
-    let cfg_path = claude_config_path()?;
-    if !cfg_path.exists() {
-        return Ok(false);
+    // Remove from every target it might live in, present or not.
+    let mut removed_any = false;
+    for (_label, path) in claude_targets() {
+        if !path.exists() {
+            continue;
+        }
+        let mut root = read_config(&path)?;
+        if remove_mcp_entry(&mut root, MCP_SERVER_KEY) {
+            write_config(&path, &root)?;
+            removed_any = true;
+        }
     }
-    let mut root = read_config(&cfg_path)?;
-    let removed = remove_mcp_entry(&mut root, MCP_SERVER_KEY);
-    if removed {
-        write_config(&cfg_path, &root)?;
-    }
-    Ok(removed)
+    Ok(removed_any)
 }
 
 #[tauri::command]
@@ -398,15 +506,27 @@ pub fn mcp_status(app: AppHandle) -> McpStatus {
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
 
-    let cfg_path = claude_config_path().unwrap_or_default();
-    let registered = read_config(&cfg_path)
-        .ok()
-        .and_then(|root| {
-            root.get("mcpServers")
-                .and_then(|s| s.get(MCP_SERVER_KEY))
-                .cloned()
-        })
-        .is_some();
+    let mut targets = Vec::new();
+    let mut any_registered = false;
+    for (label, path) in claude_targets() {
+        let registered = read_config(&path)
+            .ok()
+            .and_then(|root| {
+                root.get("mcpServers")
+                    .and_then(|s| s.get(MCP_SERVER_KEY))
+                    .cloned()
+            })
+            .is_some();
+        if registered {
+            any_registered = true;
+        }
+        targets.push(ClaudeTargetStatus {
+            label: label.to_string(),
+            present: target_present(label, &path),
+            registered,
+            path: path.to_string_lossy().to_string(),
+        });
+    }
 
     McpStatus {
         node: node_info(),
@@ -414,8 +534,8 @@ pub fn mcp_status(app: AppHandle) -> McpStatus {
         server_present,
         server_version: applied_server_version(&app)
             .unwrap_or_else(|| BUNDLED_SERVER_VERSION.to_string()),
-        registered_in_claude: registered,
-        claude_config_path: cfg_path.to_string_lossy().to_string(),
+        registered_in_claude: any_registered,
+        targets,
     }
 }
 
@@ -435,7 +555,9 @@ pub fn mcp_get_config_snippet(app: AppHandle) -> Result<McpSnippet, String> {
     let snippet = serde_json::to_string_pretty(&snippet_val).map_err(|e| e.to_string())?;
     Ok(McpSnippet {
         server_key: MCP_SERVER_KEY.to_string(),
-        config_path: claude_config_path()?.to_string_lossy().to_string(),
+        config_path: claude_code_config_path()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
         snippet,
     })
 }
@@ -643,6 +765,26 @@ mod tests {
         assert_eq!(parse_node_major("18.0.0"), Some(18));
         assert_eq!(parse_node_major(" v16.20.2 "), Some(16));
         assert_eq!(parse_node_major("not-a-version"), None);
+    }
+
+    #[test]
+    fn code_config_path_honors_claude_config_dir() {
+        let home = Path::new("/home/u");
+        // Unset -> ~/.claude.json
+        assert_eq!(
+            code_config_path_from(None, home),
+            PathBuf::from("/home/u/.claude.json")
+        );
+        // Empty value is treated as unset.
+        assert_eq!(
+            code_config_path_from(Some(OsStr::new("")), home),
+            PathBuf::from("/home/u/.claude.json")
+        );
+        // Set -> $CLAUDE_CONFIG_DIR/.claude.json (config dir, not home).
+        assert_eq!(
+            code_config_path_from(Some(OsStr::new("/custom/cfg")), home),
+            PathBuf::from("/custom/cfg/.claude.json")
+        );
     }
 
     #[test]

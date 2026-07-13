@@ -694,21 +694,22 @@ function renderMcpStatus(status) {
       </div>
       <div>v${escapeHtml(status.server_version || '?')}</div>
     </div>
+    ${(status.targets || []).map(t => `
     <div class="cli-status-item">
       <div>
-        <strong>Registered in Claude Desktop</strong>
-        <div class="text-dim text-sm">Appears in Claude only after a full restart</div>
+        <strong>Registered in ${escapeHtml(t.label)}</strong>
+        <div class="text-dim text-sm">${t.present ? escapeHtml(t.path) : 'Not detected on this machine'} — appears only after a full restart</div>
       </div>
-      <div>${mcpBadge(status.registered_in_claude)}</div>
-    </div>
+      <div>${mcpBadge(t.registered)}</div>
+    </div>`).join('')}
   `;
 }
 
 async function mcpAddToClaude() {
-  showOverlay('Adding server to Claude Desktop...');
+  showOverlay('Adding server to Claude...');
   try {
-    await invoke('mcp_register');
-    setStatus('Added to Claude. Fully quit and reopen Claude Desktop to see it.');
+    const where = await invoke('mcp_register');
+    setStatus('Added to: ' + where + '. Fully quit and reopen Claude to see it.');
     await mcpRefresh();
   } catch (e) {
     setStatus('Failed to add: ' + e);
@@ -718,11 +719,11 @@ async function mcpAddToClaude() {
 }
 
 async function mcpRemoveFromClaude() {
-  if (!confirm('Remove the Power Platform server from the Claude Desktop config?')) return;
-  showOverlay('Removing server from Claude Desktop...');
+  if (!confirm('Remove the Power Platform server from your Claude config(s)?')) return;
+  showOverlay('Removing server from Claude...');
   try {
     const removed = await invoke('mcp_unregister');
-    setStatus(removed ? 'Removed. Restart Claude Desktop to apply.' : 'It was not registered.');
+    setStatus(removed ? 'Removed. Restart Claude to apply.' : 'It was not registered.');
     await mcpRefresh();
   } catch (e) {
     setStatus('Failed to remove: ' + e);
