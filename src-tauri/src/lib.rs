@@ -4,7 +4,8 @@ mod skills;
 
 use commands::{
     check_cli, get_current_account, list_accounts, login, logout, open_url, set_default_account,
-    pac_check_cli, pac_list_accounts, pac_login, pac_logout, pac_set_default_account,
+    pac_check_cli, pac_list_accounts, pac_list_environments, pac_login, pac_logout, pac_set_default_account,
+    pac_update_profile, az_verify_account, pac_verify_account, pac_reauth,
 };
 use mcp::{
     mcp_check_node, mcp_check_server_update, mcp_get_config_snippet, mcp_register, mcp_status,
@@ -29,9 +30,14 @@ pub fn run() {
             open_url,
             pac_check_cli,
             pac_list_accounts,
+            pac_list_environments,
             pac_login,
             pac_logout,
             pac_set_default_account,
+            pac_update_profile,
+            az_verify_account,
+            pac_verify_account,
+            pac_reauth,
             mcp_check_node,
             mcp_sync_server,
             mcp_register,

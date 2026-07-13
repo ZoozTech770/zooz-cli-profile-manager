@@ -623,6 +623,22 @@ body {
 .card-status.active { color: var(--success); }
 .card-status.enabled { color: var(--success); }
 
+.verify-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; margin-left: 8px; }
+.verify-badge.ok { background: rgba(34,197,94,.15); color: #16a34a; }
+.verify-badge.bad { background: rgba(239,68,68,.15); color: #dc2626; }
+
+/* Changelog / What's New */
+.changelog-entry.changelog-current { border-color: var(--accent-blue); }
+.changelog-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.changelog-head h4 { margin: 0; }
+.changelog-badge { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 2px 7px; border-radius: 10px; margin-left: 8px; background: var(--accent-blue-light); color: var(--accent-blue); }
+.changelog-group { margin-top: 10px; }
+.changelog-group-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); margin-bottom: 4px; }
+.changelog-group ul { margin: 0; padding-left: 18px; }
+.changelog-group li { margin: 2px 0; line-height: 1.45; }
+.changelog-added .changelog-group-label { color: #16a34a; }
+.changelog-fixed .changelog-group-label { color: #dc2626; }
+
 .card-avatar {
   width: 40px;
   height: 40px;
