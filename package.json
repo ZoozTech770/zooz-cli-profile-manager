@@ -1,6 +1,6 @@
 {
   "name": "azure_cli_profiles_ui",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Zooz CLI Profile Manager - Tauri desktop app",
   "scripts": {
     "tauri": "tauri",

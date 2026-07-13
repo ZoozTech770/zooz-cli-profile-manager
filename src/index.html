@@ -216,7 +216,7 @@
               <strong>Heads up: bundling is not the same as being available in Claude.</strong>
               Shipping the server inside this app does <em>not</em> make it appear in Claude (or any
               other AI tool) on its own. You have to register it with the tool &#8212; use
-              &#8220;Add to Claude Desktop&#8221; below, or copy the config and paste it in yourself
+              &#8220;Add to Claude&#8221; below, or copy the config and paste it in yourself
               &#8212; and then fully quit and reopen that tool.
             </div>
 
@@ -233,8 +233,8 @@
             </div>
 
             <div class="mcp-actions">
-              <button class="btn-primary" onclick="mcpAddToClaude()">Add to Claude Desktop</button>
-              <button class="btn-secondary" onclick="mcpRemoveFromClaude()">Remove from Claude Desktop</button>
+              <button class="btn-primary" onclick="mcpAddToClaude()">Add to Claude</button>
+              <button class="btn-secondary" onclick="mcpRemoveFromClaude()">Remove from Claude</button>
               <button class="btn-ghost mcp-refresh-btn" onclick="mcpRefresh()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
                 Refresh status
@@ -266,8 +266,8 @@
             <h4>Manual install (copy &amp; paste)</h4>
             <p class="text-dim text-sm" style="margin-top: 4px;">
               Prefer to do it yourself, or using a different client (VS Code, Cursor)? Add the snippet
-              below to your MCP client's config file, then fully restart it. For Claude Desktop the
-              file lives at:
+              below to your MCP client's config file, then fully restart it. Your Claude Code config
+              file is shown below (Claude Desktop uses its own <code>claude_desktop_config.json</code>):
             </p>
             <div class="code-block" style="margin-top: 8px;">
               <code id="mcp-config-path">&#8230;</code>

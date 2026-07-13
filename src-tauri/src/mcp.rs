@@ -298,16 +298,39 @@ fn claude_targets() -> Vec<(&'static str, PathBuf)> {
     targets
 }
 
-/// Whether a product appears installed: its config file exists, or the
-/// directory it lives in does (so a first-time registration still counts the
-/// product as present rather than inventing a config for something unused).
-fn target_present(label: &str, path: &Path) -> bool {
-    if path.exists() {
-        return true;
+/// Whether Claude Desktop (the Electron app) is actually installed.
+///
+/// The `%APPDATA%\Claude` config folder and `claude_desktop_config.json` persist
+/// after an uninstall (and can be created by Claude-in-Chrome / Claude Code
+/// integrations), so their presence does NOT prove Desktop is installed. Check
+/// the real app install location instead.
+fn claude_desktop_installed() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        // Squirrel installs to %LOCALAPPDATA%\AnthropicClaude\.
+        std::env::var_os("LOCALAPPDATA")
+            .map(|l| PathBuf::from(l).join("AnthropicClaude").is_dir())
+            .unwrap_or(false)
     }
+    #[cfg(target_os = "macos")]
+    {
+        Path::new("/Applications/Claude.app").exists()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        false // No official Claude Desktop build for Linux.
+    }
+}
+
+/// Whether a product is actually installed (not just leftover config data).
+fn target_present(label: &str, path: &Path) -> bool {
     match label {
-        "Claude Code" => claude_config_dir().map(|d| d.exists()).unwrap_or(false),
-        _ => path.parent().map(|p| p.exists()).unwrap_or(false),
+        // Claude Code is a CLI; its config file or dir is a reliable signal.
+        "Claude Code" => path.exists() || claude_config_dir().map(|d| d.exists()).unwrap_or(false),
+        // Claude Desktop: only a real app install counts (config folder lingers
+        // after uninstall).
+        "Claude Desktop" => claude_desktop_installed(),
+        _ => path.exists(),
     }
 }
 
