@@ -4,6 +4,14 @@
 // Group notes under added / fixed / changed; omit any group that's empty.
 const CHANGELOG = [
   {
+    version: '1.4.2',
+    date: '2026-07-13',
+    fixed: [
+      'MCP panel no longer reports Claude Desktop as installed when only a leftover config folder exists — it detects the actual Desktop app install, and Claude Code separately.',
+      'Corrected MCP buttons/labels that still said "Claude Desktop" and pointed the manual-install path at the wrong product.',
+    ],
+  },
+  {
     version: '1.4.1',
     date: '2026-07-13',
     fixed: [
