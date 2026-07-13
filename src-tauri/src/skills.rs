@@ -41,8 +41,14 @@ fn home_dir() -> Result<PathBuf, String> {
         .map_err(|_| format!("{key} not set"))
 }
 
-/// `~/.claude/skills` — where Claude Code discovers personal skills.
+/// Where Claude Code discovers personal skills. Defaults to `~/.claude/skills`,
+/// but `CLAUDE_CONFIG_DIR` relocates the whole config dir, so honor it here too.
 fn claude_skills_root() -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        if !dir.is_empty() {
+            return Ok(PathBuf::from(dir).join("skills"));
+        }
+    }
     Ok(home_dir()?.join(".claude").join("skills"))
 }
 

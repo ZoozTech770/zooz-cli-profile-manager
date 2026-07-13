@@ -4,6 +4,15 @@
 // Group notes under added / fixed / changed; omit any group that's empty.
 const CHANGELOG = [
   {
+    version: '1.4.1',
+    date: '2026-07-13',
+    fixed: [
+      'CLI detection now finds tools installed under your user profile (e.g. the Power Platform CLI in ~/.dotnet/tools) instead of only those on the system PATH — fixes "Power Platform CLI: Not installed" when pac is actually installed. Same real-path resolution applied to Azure CLI and the Node.js check.',
+      'The MCP server now registers into Claude Code (~/.claude.json) as well as Claude Desktop, so it pairs with the installed skill — previously it only wrote the Claude Desktop config.',
+      'Claude config locations are detected via CLAUDE_CONFIG_DIR (including the skills folder) instead of assuming ~/.claude, and the MCP panel now shows per-product registration status.',
+    ],
+  },
+  {
     version: '1.4.0',
     date: '2026-07-13',
     added: [
