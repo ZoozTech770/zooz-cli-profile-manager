@@ -96,6 +96,36 @@ fn run_pac(args: &[&str]) -> Result<String, String> {
     }
 }
 
+// ponytail: run_az/run_pac keep their own spawn copy; only the new *_ok helpers share this.
+fn spawn_cli(program: &str, args: &[&str], not_found_msg: &str) -> Result<std::process::Output, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    cmd.output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            not_found_msg.to_string()
+        } else {
+            format!("Failed to run command: {}", e)
+        }
+    })
+}
+
+fn run_az_ok(args: &[&str]) -> Result<bool, String> {
+    let out = spawn_cli(AZ_COMMAND, args, "Azure CLI is not installed.")?;
+    Ok(out.status.success())
+}
+
+fn run_pac_ok(args: &[&str]) -> Result<bool, String> {
+    let out = spawn_cli(PAC_COMMAND, args, "Power Platform CLI is not installed.")?;
+    Ok(out.status.success())
+}
+
 // --- Azure CLI Commands ---
 
 #[tauri::command]
@@ -162,6 +192,11 @@ pub fn logout(username: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+pub fn az_verify_account(tenant_id: String) -> Result<bool, String> {
+    run_az_ok(&["account", "get-access-token", "--tenant", &tenant_id, "--output", "none"])
+}
+
 // --- PAC CLI Commands ---
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -178,6 +213,38 @@ pub struct PacAccount {
     pub environment_url: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct PacEnv {
+    pub name: String,
+    pub url: String,
+}
+
+fn parse_pac_environments(output: &str) -> Vec<PacEnv> {
+    // Columns: Active(*)  Display Name  Environment ID(GUID)  Environment URL  Unique Name
+    // Display Name may contain spaces / "(default)" / non-ASCII, so match non-greedy up to the GUID.
+    let re = Regex::new(
+        r"(?m)^(\*?)\s+(.+?)\s+[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s+(https?://\S+)\s+\S+\s*$",
+    )
+    .unwrap();
+
+    re.captures_iter(output)
+        .map(|cap| {
+            let name = cap[2]
+                .trim()
+                .trim_end_matches(" (default)")
+                .to_string();
+            PacEnv { name, url: cap[3].to_string() }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn pac_list_environments() -> Result<Vec<PacEnv>, String> {
+    let output = run_pac(&["org", "list"])?;
+    Ok(parse_pac_environments(&output))
+}
+
 #[tauri::command]
 pub fn pac_check_cli() -> Result<CliInfo, String> {
     let output = run_pac(&["help"])?;
@@ -189,17 +256,15 @@ pub fn pac_check_cli() -> Result<CliInfo, String> {
     Ok(CliInfo { version })
 }
 
-#[tauri::command]
-pub fn pac_list_accounts() -> Result<Vec<PacAccount>, String> {
-    let output = run_pac(&["auth", "list"])?;
-    
-    // Regex to match the columns:
-    // [1]          UNIVERSAL                    yossim@zooz-tech.co.il               Public OperatingSystem PowerPagesDeveloper-112723-155114 https://org763b9134.crm4.dynamics.com/
-    // Example regex: \[(\d+)\]\s+(\*?)\s+(\S+)\s+(.*?)\s+(\S+@\S+)\s+(\S+)\s+(\S+)\s+(.*?)\s+(https?://\S+)
+fn parse_pac_accounts(output: &str) -> Vec<PacAccount> {
+    // ponytail: pinned to `pac auth list` column order with Environment Url LAST (verified against
+    // pac 2.9.3, 2026-07-13). If a future pac version moves the URL mid-line, rows won't match and
+    // this returns empty. Upgrade path: capture the email + first https:// token per line
+    // position-independently instead of anchoring the URL to end-of-line.
     let re = Regex::new(r"(?m)^\[(\d+)\]\s+(\*?)\s+(\S+)\s+(.*?)\s+(\S+@\S+)\s+(\S+)\s+(\S+)\s+(.*?)\s+(https?://\S+)\s*$").unwrap();
-    
+
     let mut accounts = Vec::new();
-    for cap in re.captures_iter(&output) {
+    for cap in re.captures_iter(output) {
         accounts.push(PacAccount {
             index: cap[1].to_string(),
             is_active: &cap[2] == "*",
@@ -212,8 +277,13 @@ pub fn pac_list_accounts() -> Result<Vec<PacAccount>, String> {
             environment_url: cap[9].to_string(),
         });
     }
-    
-    Ok(accounts)
+    accounts
+}
+
+#[tauri::command]
+pub fn pac_list_accounts() -> Result<Vec<PacAccount>, String> {
+    let output = run_pac(&["auth", "list"])?;
+    Ok(parse_pac_accounts(&output))
 }
 
 #[tauri::command]
@@ -229,6 +299,54 @@ pub fn pac_login(tenant: Option<String>) -> Result<(), String> {
         _ => run_pac(&["auth", "create"])?,
     };
     Ok(())
+}
+
+#[tauri::command]
+pub fn pac_update_profile(index: String, environment: String, name: String) -> Result<(), String> {
+    run_pac(&["auth", "update", "--index", &index, "--environment", &environment, "--name", &name])?;
+    Ok(())
+}
+
+// pac auth create takes no --index, so re-auth may add a NEW profile rather than refresh in
+// place. After re-auth the fresh profile is active; a same user+url non-active profile is the
+// stale one to remove.
+// ponytail: matches on exact user + environment_url; revisit if pac normalizes URLs differently.
+fn find_stale_duplicate(accounts: &[PacAccount], user: &str, environment_url: &str) -> Option<String> {
+    accounts
+        .iter()
+        .find(|a| !a.is_active && a.user == user && a.environment_url == environment_url)
+        .map(|a| a.index.clone())
+}
+
+#[tauri::command]
+pub fn pac_reauth(environment_url: String) -> Result<(), String> {
+    run_pac(&["auth", "create", "--environment", &environment_url])?;
+
+    let accounts = parse_pac_accounts(&run_pac(&["auth", "list"])?);
+    if let Some(active) = accounts.iter().find(|a| a.is_active) {
+        if let Some(stale) = find_stale_duplicate(&accounts, &active.user, &active.environment_url) {
+            let _ = run_pac(&["auth", "delete", "--index", &stale]);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pac_verify_account(index: String) -> Result<bool, String> {
+    let accounts = parse_pac_accounts(&run_pac(&["auth", "list"])?);
+    let original = accounts.iter().find(|a| a.is_active).map(|a| a.index.clone());
+
+    // Make the target profile active, then hit Dataverse to validate its token.
+    run_pac(&["auth", "select", "--index", &index])?;
+    let verdict = run_pac_ok(&["org", "who"]);
+
+    // Always restore the previously active profile, even if the check failed.
+    if let Some(orig) = &original {
+        run_pac(&["auth", "select", "--index", orig])
+            .map_err(|e| format!("token checked, but failed to restore active profile: {}", e))?;
+    }
+
+    verdict
 }
 
 #[tauri::command]
@@ -273,5 +391,72 @@ pub fn open_url(url: String) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ORG_LIST_SAMPLE: &str = "Connected as user@example.com
+Active Display Name                      Environment ID                       Environment URL                           Unique Name
+       Crm Test                          11111111-1111-1111-1111-111111111111 https://example-test.crm4.dynamics.com/   unq111
+*      ZOOZ-TECH (default)               22222222-2222-2222-2222-222222222222 https://example-prod.crm4.dynamics.com/    unq222
+       סביבה בעברית            33333333-3333-3333-3333-333333333333 https://example-heb.crm4.dynamics.com/     unq333
+";
+
+    #[test]
+    fn parses_pac_environments() {
+        let envs = parse_pac_environments(ORG_LIST_SAMPLE);
+        assert_eq!(envs.len(), 3, "header + connected line must be skipped");
+        assert_eq!(envs[0].name, "Crm Test");
+        assert_eq!(envs[0].url, "https://example-test.crm4.dynamics.com/");
+        // active row: trailing " (default)" stripped from the suggested name
+        assert_eq!(envs[1].name, "ZOOZ-TECH");
+        assert_eq!(envs[1].url, "https://example-prod.crm4.dynamics.com/");
+        // non-ASCII display names survive
+        assert_eq!(envs[2].name, "סביבה בעברית");
+    }
+
+    const AUTH_LIST_SAMPLE: &str = "Index Active Kind      Name               User                                 Cloud  Type            Environment                       Environment Url
+[1]          UNIVERSAL                    yossim@example.com                   Public OperatingSystem Env-A                             https://a.crm4.dynamics.com/
+[11]  *      UNIVERSAL zooz-active        assafs@example.com                   Public User            ZOOZ-TECH (default)               https://prod.crm4.dynamics.com/
+";
+
+    #[test]
+    fn parses_pac_accounts_and_finds_active() {
+        let accts = parse_pac_accounts(AUTH_LIST_SAMPLE);
+        assert_eq!(accts.len(), 2);
+        let active = accts.iter().find(|a| a.is_active).expect("one active profile");
+        assert_eq!(active.index, "11");
+        assert_eq!(active.user, "assafs@example.com");
+        assert_eq!(active.environment_url, "https://prod.crm4.dynamics.com/");
+    }
+
+    fn mk_acct(index: &str, is_active: bool, user: &str, url: &str) -> PacAccount {
+        PacAccount {
+            index: index.into(), is_active, kind: "UNIVERSAL".into(), name: String::new(),
+            user: user.into(), cloud: "Public".into(), env_type: "User".into(),
+            environment: "Env".into(), environment_url: url.into(),
+        }
+    }
+
+    #[test]
+    fn finds_stale_duplicate_of_reauthed_profile() {
+        let accts = vec![
+            mk_acct("3", false, "a@x.com", "https://prod.crm4.dynamics.com/"),   // stale dup
+            mk_acct("12", true, "a@x.com", "https://prod.crm4.dynamics.com/"),   // fresh, active
+            mk_acct("5", false, "b@y.com", "https://other.crm4.dynamics.com/"),  // unrelated
+        ];
+        assert_eq!(
+            find_stale_duplicate(&accts, "a@x.com", "https://prod.crm4.dynamics.com/"),
+            Some("3".to_string())
+        );
+    }
+
+    #[test]
+    fn no_stale_duplicate_when_only_active_matches() {
+        let accts = vec![mk_acct("12", true, "a@x.com", "https://prod.crm4.dynamics.com/")];
+        assert_eq!(find_stale_duplicate(&accts, "a@x.com", "https://prod.crm4.dynamics.com/"), None);
+    }
 }
 

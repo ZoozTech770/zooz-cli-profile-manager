@@ -12,6 +12,17 @@ let pacInstalled = false;
 let cliVersions = { az: 'Not installed', pac: 'Not installed' };
 window.accountDataMap = {}; // Maps ID to account object
 
+// key: az -> tenantId, pac -> profile index; value: 'valid' | 'expired'
+const verifyResults = new Map();
+
+function verifyBadge(key) {
+  const v = verifyResults.get(key);
+  if (!v) return '';
+  return v === 'valid'
+    ? '<span class="verify-badge ok">✓ valid</span>'
+    : '<span class="verify-badge bad">✗ expired</span>';
+}
+
 // --- Helpers ---
 function $(id) { return document.getElementById(id); }
 
@@ -89,7 +100,8 @@ function switchView(view) {
     'tenants': 'Tenants',
     'settings': 'Settings',
     'mcp': 'MCP Server',
-    'skills': 'Skills'
+    'skills': 'Skills',
+    'changelog': "What's New"
   };
   $('view-title').textContent = titles[view];
 
@@ -101,6 +113,8 @@ function switchView(view) {
     mcpRefresh();
   } else if (view === 'skills') {
     skillsRefresh();
+  } else if (view === 'changelog') {
+    renderChangelog();
   }
 }
 
@@ -205,6 +219,7 @@ async function refreshAccounts() {
   $('loading').style.display = 'block';
   $('no-accounts').style.display = 'none';
   $('accounts-list').innerHTML = '';
+  verifyResults.clear();
 
   try {
     if (currentMode === 'az') {
@@ -366,6 +381,7 @@ function renderAzAccounts(filteredAccounts) {
         <span class="dot"></span>
         ${statusText}
       </div>
+      ${verifyBadge(acc.tenantId)}
       <div class="card-avatar ${colorClass}">${letter}</div>
       <div class="card-name">${escapeHtml(domainName)}</div>
       
@@ -401,6 +417,14 @@ function renderAzAccounts(filteredAccounts) {
             <button class="menu-item" onclick="showDetailsAz('${escapeJsString(acc.id)}')">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
               Details
+            </button>
+            <button class="menu-item" onclick="verifyAz('${escapeJsString(acc.tenantId)}')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Verify
+            </button>
+            <button class="menu-item" onclick="reauthAz('${escapeJsString(acc.tenantId)}')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+              Re-authenticate
             </button>
             <button class="menu-item text-danger" onclick="doLogoutAz('${escapeHtml(acc.user.name)}')">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
@@ -445,6 +469,7 @@ function renderPacAccounts(filteredAccounts) {
         <span class="dot"></span>
         ${statusText}
       </div>
+      ${verifyBadge(acc.index)}
       <div class="card-avatar ${colorClass}">${letter}</div>
       <div class="card-name">${escapeHtml(nameToUse)}</div>
       
@@ -482,6 +507,14 @@ function renderPacAccounts(filteredAccounts) {
             <button class="menu-item" onclick="showDetailsPac('${escapeJsString(acc.index)}')">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
               Details
+            </button>
+            <button class="menu-item" onclick="verifyPac('${escapeJsString(acc.index)}')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              Verify
+            </button>
+            <button class="menu-item" onclick="reauthPac('${escapeJsString(acc.environmentUrl)}')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+              Re-authenticate
             </button>
             <button class="menu-item text-danger" onclick="doLogoutPac('${acc.index}', '${escapeJsString(acc.user)}')">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
@@ -905,17 +938,139 @@ async function doLoginAz() {
   }
 }
 
-async function doLoginPac() {
-  showOverlay('Opening PAC Login... (check browser)');
+let pacNewIndex = null;
+let pacNameEdited = false;
+
+async function addPacFlow() {
+  showOverlay('Opening PAC login... (check browser)');
   try {
     await invoke('pac_login', { tenant: null });
-    await refreshAccounts();
-    setStatus('PAC Login successful');
+    showOverlay('Loading environments...');
+    const envs = await invoke('pac_list_environments');
+    const accts = await invoke('pac_list_accounts');
+    const active = accts.find(a => a.isActive);
+    if (!active) throw 'Could not find the newly created profile';
+    pacNewIndex = active.index;
+
+    const sel = $('pac-env-select');
+    sel.innerHTML = '<option value="" disabled selected>-- Select environment --</option>' +
+      envs.map(e => `<option value="${escapeHtml(e.url)}" data-name="${escapeHtml(e.name)}">${escapeHtml(e.name)}</option>`).join('');
+    $('pac-env-name').value = '';
+    pacNameEdited = false;
+    $('pac-env-save').disabled = true;
+    $('pac-env-name').oninput = () => { pacNameEdited = true; };
+
+    hideOverlay();
+    $('pac-env-dialog').style.display = 'flex';
   } catch (e) {
-    setStatus('Login failed: ' + e);
+    setStatus('Add PAC failed: ' + e);
+    hideOverlay();
+  }
+}
+
+function onPacEnvChange() {
+  const sel = $('pac-env-select');
+  const opt = sel.options[sel.selectedIndex];
+  $('pac-env-save').disabled = !sel.value;
+  // Pre-fill the name from the env unless the user already typed one (30-char cap).
+  if (!pacNameEdited && opt) $('pac-env-name').value = (opt.dataset.name || '').slice(0, 30);
+}
+
+function hidePacEnvDialog() {
+  $('pac-env-dialog').style.display = 'none';
+}
+
+async function savePacEnv() {
+  const environment = $('pac-env-select').value;
+  const name = $('pac-env-name').value.trim();
+  if (!environment) return;
+  hidePacEnvDialog();
+  showOverlay('Binding environment...');
+  try {
+    await invoke('pac_update_profile', { index: pacNewIndex, environment, name });
+    await refreshAccounts();
+    setStatus('PAC profile added');
+  } catch (e) {
+    setStatus('Failed to set environment: ' + e);
   } finally {
     hideOverlay();
   }
+}
+
+async function verifyAz(tenantId) {
+  setStatus('Verifying...');
+  try {
+    const ok = await invoke('az_verify_account', { tenantId });
+    verifyResults.set(tenantId, ok ? 'valid' : 'expired');
+    setStatus(ok ? 'Token valid' : 'Token expired — re-authenticate');
+  } catch (e) {
+    setStatus('Verify failed: ' + e);
+  }
+  handleSearch(); // repaint cards (same fn refreshAccounts uses)
+}
+
+async function verifyPac(index) {
+  setStatus('Verifying...');
+  try {
+    const ok = await invoke('pac_verify_account', { index });
+    verifyResults.set(index, ok ? 'valid' : 'expired');
+    setStatus(ok ? 'Token valid' : 'Token expired — re-authenticate');
+  } catch (e) {
+    setStatus('Verify failed: ' + e);
+  }
+  handleSearch();
+}
+
+async function reauthAz(tenant) {
+  showOverlay('Re-authenticating... (check browser)');
+  try {
+    await invoke('login', { tenant });
+    await refreshAccounts();
+    setStatus('Re-authenticated');
+  } catch (e) {
+    setStatus('Re-auth failed: ' + e);
+  } finally {
+    hideOverlay();
+  }
+}
+
+async function reauthPac(environmentUrl) {
+  showOverlay('Re-authenticating... (check browser)');
+  try {
+    await invoke('pac_reauth', { environmentUrl });
+    await refreshAccounts();
+    setStatus('Re-authenticated');
+  } catch (e) {
+    setStatus('Re-auth failed: ' + e);
+  } finally {
+    hideOverlay();
+  }
+}
+
+async function verifyAll() {
+  setStatus('Verifying all...');
+  try {
+    if (currentMode === 'az') {
+      // Dedup by tenant — several subscription cards can share one tenant.
+      const tenants = [...new Set(accounts.map(a => a.tenantId))];
+      const verdicts = await Promise.all(
+        tenants.map(t => invoke('az_verify_account', { tenantId: t }).then(ok => [t, ok]).catch(() => [t, false]))
+      );
+      verdicts.forEach(([t, ok]) => verifyResults.set(t, ok ? 'valid' : 'expired'));
+    } else {
+      // pac must run sequentially — each check mutates + restores the active profile.
+      for (const a of accounts) {
+        try {
+          const ok = await invoke('pac_verify_account', { index: a.index });
+          verifyResults.set(a.index, ok ? 'valid' : 'expired');
+        } catch { verifyResults.set(a.index, 'expired'); }
+      }
+    }
+    setStatus('Verify all complete');
+  } catch (e) {
+    setStatus('Verify all failed: ' + e);
+  }
+  handleSearch();
 }
 
 function showTenantLogin(mode = 'az') {
@@ -991,6 +1146,50 @@ async function renderAppVersion() {
 function setAppUpdateStatus(html) {
   const el = document.getElementById('app-version-status');
   if (el) el.innerHTML = html;
+}
+
+// --- Changelog / What's New ---
+async function getAppVersion() {
+  try {
+    const app = window.__TAURI__ && window.__TAURI__.app;
+    if (app && app.getVersion) return await app.getVersion();
+  } catch (e) { /* ignore — version badge just won't show */ }
+  return null;
+}
+
+async function renderChangelog() {
+  const list = $('changelog-list');
+  if (!list) return;
+  if (typeof CHANGELOG === 'undefined' || !Array.isArray(CHANGELOG) || CHANGELOG.length === 0) {
+    list.innerHTML = '<p class="text-dim">No changelog available.</p>';
+    return;
+  }
+
+  const current = await getAppVersion();
+  const groups = [
+    { key: 'added', label: 'Added' },
+    { key: 'changed', label: 'Changed' },
+    { key: 'fixed', label: 'Fixed' },
+  ];
+
+  list.innerHTML = CHANGELOG.map(entry => {
+    const isCurrent = current && entry.version === current;
+    const sections = groups.map(g => {
+      const items = entry[g.key];
+      if (!Array.isArray(items) || items.length === 0) return '';
+      const lis = items.map(t => `<li>${escapeHtml(t)}</li>`).join('');
+      return `<div class="changelog-group changelog-${g.key}"><div class="changelog-group-label">${g.label}</div><ul>${lis}</ul></div>`;
+    }).join('');
+
+    return `
+      <div class="settings-card changelog-entry${isCurrent ? ' changelog-current' : ''}" style="margin-bottom: 16px;">
+        <div class="changelog-head">
+          <h4>v${escapeHtml(entry.version)}${isCurrent ? '<span class="changelog-badge">current</span>' : ''}</h4>
+          <span class="changelog-date text-dim text-sm">${escapeHtml(entry.date || '')}</span>
+        </div>
+        ${sections || '<p class="text-dim text-sm">No notes.</p>'}
+      </div>`;
+  }).join('');
 }
 
 // --- App self-update (Tauri updater) ---

@@ -79,7 +79,9 @@ Use the **Quick Actions** panel in the sidebar:
 |--------|--------------|
 | **Add Azure CLI** | Runs an interactive `az login`. Your browser opens — complete sign-in there. |
 | **Azure CLI (Tenant)** | Opens a dialog to sign in to a **specific tenant** (enter a tenant ID or a domain like `contoso.onmicrosoft.com`). |
-| **Add PAC Account** | Runs an interactive `pac auth` login. Your browser opens — complete sign-in there. |
+| **Add PAC Account** | Runs `pac auth create` (browser sign-in), then lets you pick which **environment** the profile targets and give it a **name**. |
+| **Verify** (card menu / **Verify all**) | Checks whether a profile's token is still valid. az is checked per tenant; pac briefly switches the active profile to test it, then restores it. A ✓/✗ badge appears on the card. |
+| **Re-authenticate** (card menu) | Opens a fresh browser sign-in for an expired profile (az re-logs the tenant; pac re-runs `pac auth create` for the same environment). |
 
 While a login is in progress you'll see a "Logging in… (check your browser)" overlay.
 After it succeeds the list refreshes automatically.

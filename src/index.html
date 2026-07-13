@@ -41,6 +41,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
           Skills
         </button>
+        <button id="nav-changelog" class="nav-item" onclick="switchView('changelog')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg>
+          What's New
+        </button>
       </nav>
 
       <div class="quick-actions">
@@ -56,7 +60,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           Azure CLI (Tenant)
         </button>
-        <button class="btn-ghost" onclick="doLoginPac()">
+        <button class="btn-ghost" onclick="addPacFlow()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           Add PAC Account
         </button>
@@ -107,6 +111,7 @@
               <option value="tenant">Tenant Name</option>
             </select>
           </div>
+          <button class="btn-secondary" onclick="verifyAll()">Verify all</button>
           <div class="toolbar-actions">
             <div class="sort-box">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="14" y2="12"></line><line x1="4" y1="18" x2="8" y2="18"></line></svg>
@@ -340,6 +345,15 @@
         </div>
       </div>
 
+      <!-- View: What's New / Changelog -->
+      <div id="view-changelog" class="view-section" style="display:none">
+        <div class="scrollable-content" style="padding: 24px;">
+          <div id="changelog-list">
+            <!-- Populated by renderChangelog() -->
+          </div>
+        </div>
+      </div>
+
       <!-- Bottom Stats Cards -->
       <div class="stats-footer">
         <div class="stat-card">
@@ -378,6 +392,20 @@
       </div>
     </div>
 
+    <div id="pac-env-dialog" class="dialog-overlay" style="display:none">
+      <div class="dialog">
+        <h3>Choose environment</h3>
+        <select id="pac-env-select" onchange="onPacEnvChange()">
+          <option value="" disabled selected>-- Select environment --</option>
+        </select>
+        <input type="text" id="pac-env-name" placeholder="Profile name" maxlength="30">
+        <div class="dialog-actions">
+          <button class="btn-secondary" onclick="hidePacEnvDialog()">Cancel</button>
+          <button class="btn-primary" id="pac-env-save" onclick="savePacEnv()" disabled>Save</button>
+        </div>
+      </div>
+    </div>
+
     <div id="details-panel" class="dialog-overlay" style="display:none">
       <div class="dialog details-dialog">
         <h3>Account Details</h3>
@@ -399,6 +427,7 @@
       </div>
     </div>
   </div>
+  <script src="changelog.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
